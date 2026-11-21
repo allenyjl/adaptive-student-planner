@@ -21,6 +21,22 @@ Repository organization and development rules live in the [README](../README.md)
 - The organization commit went to `main` (authorized by Allen). Howard's UI work is on
   `hxu/ui-first-pass`; its commits are drafts for team review.
 
+## Personal duration estimation
+
+Status: Implemented on `feat/duration-estimation`.
+
+The browser suggests initial durations for assignments with an explicit student
+guess and at least two confirmed completions in the same course. The student can
+override the suggestion. Completed assignments with confirmed totals feed later
+predictions in the same browser. [Implementation plan](specs/duration-estimation.md)
+records the estimator defaults and scope.
+
+`./scripts/check.sh` passed on Node 24.22.3, including lint, typecheck, 86 tests, and
+the production build. A Chromium run verified scheduled and off-calendar work,
+confirmed totals after reload, and the distinction between the suggested duration
+and the time reserved on the calendar. Accuracy on real student histories has yet
+to be measured.
+
 ## Earlier work
 
 The planning cleanup authorized by Allen is complete; its record is in

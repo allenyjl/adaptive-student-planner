@@ -1,6 +1,6 @@
 # Adaptive Student Planner
 
-Last updated: 2026-10-04
+Last updated: 2026-11-21
 
 A student planner that schedules your work for you and learns how long it actually
 takes. You add assignments and other tasks, the system estimates the effort each one
@@ -16,15 +16,16 @@ not proposals awaiting team ratification. Changes to them require Allen's approv
 
 ## Project status
 
-First draft of the web app, on branch `hxu/ui-first-pass` for team review. It runs in
-the browser with sample data and a demo clock; there is no backend yet.
+The first web app prototype is on `main`. The duration-estimation feature adds
+personalized suggestions based on a student's confirmed work time. The prototype
+runs entirely in the browser, with local storage, sample data, and a demo clock.
 
 | | |
 |---|---|
 | Direction | Decided |
 | Team | Formed |
 | Adviser | Confirmed |
-| **Frontend** | **Proposed:** React + TypeScript ([decision 0001](docs/decisions/0001-frontend-react-typescript.md)), accepted or rejected with the pull request |
+| **Frontend** | React, TypeScript, and Vite ([decision 0001](docs/decisions/0001-frontend-react-typescript.md)) |
 | **Backend and the rest of the stack** | **Not decided** ([question 4](plan/questions.md)) |
 | **Architecture** | **Not decided** |
 
@@ -34,15 +35,18 @@ also await team review.
 
 ## Run the app
 
-Needs [Node.js](https://nodejs.org/) 22.22 or newer.
+Use Node.js 24.22.3, the version used for verification. Other supported versions
+are listed under `engines` in [web/package.json](web/package.json).
 
 ```bash
 cd web
-npm install    # once, and again when package.json changes
-npm run dev    # then open the address it prints
+npm ci
+npm run dev
 ```
 
-[web/README.md](web/README.md) walks through trying both flows.
+Open the address printed by Vite. To see the estimator in action, follow
+[Try personal duration estimates](web/README.md#try-personal-duration-estimates).
+Run `./scripts/check.sh` from the repository root to check the app.
 
 ## Start here
 
@@ -65,7 +69,7 @@ npm run dev    # then open the address it prints
 | [AGENTS.md](AGENTS.md) | Shared instructions for coding agents | Changes directed and reviewed by students |
 | [CLAUDE.md](CLAUDE.md) | Imports `AGENTS.md` and adds Claude-specific guidance | Changes directed and reviewed by students |
 | [scripts/](scripts/) | Repeatable verification commands | Students or AI, with student review |
-| [web/](web/README.md) | The web app (proposed: React, TypeScript, Vite); its README and design record | Students or AI, with student review |
+| [web/](web/README.md) | The React web app, its setup instructions, and its design record | Students or AI, with student review |
 | [plan/uiux/](plan/uiux/ui-ux.md) | UI/UX proposals: principles, the scheduling flows and rules, validation | Students or AI; proposals require authorization before implementation |
 
 `team/meetings/` holds dated meeting summaries written by students. A backend directory

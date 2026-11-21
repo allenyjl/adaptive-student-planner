@@ -64,6 +64,10 @@ function Detail({ s, t }: { s: State; t: Task }) {
     if (!(await confirmDialog({ title: 'Delete “' + t.title + '”?', message: 'Its sessions are removed from your plan too.', confirmLabel: 'Delete', danger: true }))) return;
     store.commit((st) => { st.tasks = st.tasks.filter((x) => x.id !== t.id); st.blocks = st.blocks.filter((b) => b.taskId !== t.id); st.pending = st.pending.filter((p) => st.blocks.some((b) => b.id === p.blockId)); });
   };
+  const personalEstimate = t.prediction?.source === 'personal-history' ? t.prediction : undefined;
+  const estimateSource = t.prediction?.source === 'milestones' ? 'Based on your milestones.'
+    : t.prediction?.source === 'llm-placeholder' ? 'Based on a prototype template.'
+    : t.sample ? 'Sample estimate.' : 'Based on your estimate.';
   return (
     <div className="task-detail">
       <div>
@@ -85,7 +89,8 @@ function Detail({ s, t }: { s: State; t: Task }) {
       ) : null}
       <div>
         <h4>Estimate</h4>
-        <p className="muted">{'Total ' + U.fmtDur(t.totalMin) + ', ' + U.fmtDur(t.needMin) + ' left, ' + U.fmtDur(t.loggedMin) + ' logged. Source: ' + (t.prediction ? t.prediction.model : 'your estimate') + ' (placeholder, no trained model yet).'}</p>
+        {personalEstimate && <p className="muted">{'Initial suggestion ' + U.fmtDur(personalEstimate.minutes) + '. Based on your completed assignments in this course.'}</p>}
+        <p className="muted">{'Plan target ' + U.fmtDur(t.totalMin) + ', ' + U.fmtDur(t.needMin) + ' left, ' + U.fmtDur(t.loggedMin) + ' logged.'}{!personalEstimate && ' ' + estimateSource}</p>
         <Override key={t.needMin} t={t} />
       </div>
       <div className="row"><Button kind="danger" small icon="trash" onClick={remove}>Delete task</Button></div>
@@ -192,19 +197,20 @@ export function TasksView() {
               <thead><tr>{['Task', 'Predicted', 'Actual', 'Difference'].map((x) => <th key={x}>{x}</th>)}</tr></thead>
               <tbody>
                 {done.map((c) => {
-                  const d = c.actualMin - c.predictedMin;
+                  const actual = c.confirmedActualMin ?? c.actualMin;
+                  const d = actual - c.predictedMin;
                   return (
                     <tr key={c.taskId + c.at}>
                       <td>{c.title + (c.sample ? ' (sample)' : '')}</td>
                       <td>{U.fmtDur(c.predictedMin)}</td>
-                      <td>{U.fmtDur(c.actualMin)}</td>
+                      <td>{U.fmtDur(actual)}</td>
                       <td><span className={'badge badge-' + (Math.abs(d) <= 10 ? 'ok' : d > 0 ? 'warn' : 'info')}>{(d > 0 ? '+' : d < 0 ? '−' : '') + U.fmtDur(Math.abs(d))}</span></td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            <p className="hint">Each finished task is stored as a training example: the prediction, and the real total time. Time logged on unfinished work is never used as a label.</p>
+            <p className="hint">Confirmed totals can help refine future estimates for the same course.</p>
           </div>
         ) : <p className="muted">Finished tasks appear here with predicted and actual time.</p>) : null}
       </section>

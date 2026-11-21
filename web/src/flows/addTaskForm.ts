@@ -4,7 +4,8 @@
 import * as U from '../domain/util';
 import * as E from '../domain/engine';
 import * as A from '../domain/assistant';
-import type { Milestone, RepeatRule } from '../domain/types';
+import type { CompletedRecord, Milestone, RepeatRule } from '../domain/types';
+import { estimateAssignmentDuration, MIN_DURATION_HISTORY } from '../domain/durationEstimate';
 import { newRule, ruleForEngine, type RuleDraft } from '../domain/repeat';
 
 export type InstrKind = 'text' | 'image' | 'pdf' | 'link';
@@ -66,13 +67,39 @@ export const hasInstructions = (f: TaskForm) =>
 // PLACEHOLDER: with instructions but no milestones, the "LLM" estimates a total.
 export const llmEstimate = (f: TaskForm) => E.round5(A.estimate({ title: f.title, text: f.instrKind === 'text' ? f.instrText : '' }));
 
+interface StudentEstimate {
+  originalEstimateMin: number;
+  minutes: number;
+  historyCount: number;
+}
+
+export function getStudentEstimate(
+  f: TaskForm,
+  history: readonly CompletedRecord[],
+  asOf: number,
+): StudentEstimate | { error: string } | null {
+  const hours = Number(f.durH);
+  const minutes = Number(f.durM);
+  if (!Number.isInteger(hours) || hours < 0 || hours > 99 ||
+      !Number.isInteger(minutes) || minutes < 0 || minutes > 59) {
+    return { error: 'Enter whole hours (0–99) and minutes (0–59).' };
+  }
+  const originalEstimateMin = hours * 60 + minutes;
+  if (!originalEstimateMin) return null;
+  return { originalEstimateMin, ...estimateAssignmentDuration(originalEstimateMin, f.course, history, asOf) };
+}
+
 export type Collected =
   | { kind: 'anchored'; title: string; day: number; rule: RepeatRule }
-  | { kind: 'assignment'; title: string; sa: number; cb: number | null; msList: Milestone[]; need: number; total: number; rule: RepeatRule; source: 'milestones' | 'llm-placeholder' | 'student' }
+  | { kind: 'assignment'; title: string; sa: number; cb: number | null; msList: Milestone[]; need: number; total: number; rule: RepeatRule; source: 'milestones' | 'llm-placeholder' | 'student' | 'personal-history'; studentEstimate?: StudentEstimate }
   | { kind: 'other'; title: string; sa?: number; cb?: number; startDay?: number; need: number; rule: RepeatRule };
 
 // The task the form describes, or the first failing check as one message.
-export function collect(f: TaskForm, msList: Milestone[]): Collected | { error: string } {
+export function collect(
+  f: TaskForm,
+  msList: Milestone[],
+  studentEstimate: ReturnType<typeof getStudentEstimate>,
+): Collected | { error: string } {
   const title = f.title.trim();
   if (!title) return { error: 'Give the task a name.' };
   const kind = f.when === 'anchored' ? 'anchored' : f.type;
@@ -100,18 +127,23 @@ export function collect(f: TaskForm, msList: Milestone[]): Collected | { error: 
     if (msList.some((m) => !m.title.trim())) return { error: 'Every milestone needs a name.' };
     const open = msList.filter((m) => !m.done).reduce((n, m) => n + m.estMin, 0);
     const all = msList.reduce((n, m) => n + m.estMin, 0);
-    const manual = (Number(f.durH) || 0) * 60 + (Number(f.durM) || 0);
-    const override = Number(f.override) || 0;
-    // Milestones are optional: milestone sum, else the placeholder LLM estimate from the
-    // instructions, else the student's own duration. An override beats all of them.
-    let need = msList.length ? (override > 0 ? override : open) : hasInstructions(f) ? (override > 0 ? override : llmEstimate(f)) : manual;
+    const estimate = msList.length ? null : studentEstimate;
+    if (estimate && 'error' in estimate) return estimate;
+    const fallback = !estimate && hasInstructions(f);
+    const personalized = !!estimate && estimate.historyCount >= MIN_DURATION_HISTORY;
+    const canOverride = msList.length > 0 || fallback || personalized;
+    const override = canOverride ? Number(f.override) : 0;
+    if (!Number.isSafeInteger(override) || override < 0) return { error: 'Enter a whole number of minutes for the override.' };
+    const suggested = msList.length ? open : estimate?.minutes ?? (fallback ? llmEstimate(f) : 0);
+    const requested = override || suggested;
     if (msList.length && open === 0 && !override) return { error: 'Every milestone is marked done. Unmark one, or add the work that is left.' };
-    if (need <= 0) return { error: msList.length ? 'Enter an estimate.' : 'Enter how long it will take, or add instructions to get milestones.' };
-    need = E.round5(need);
+    if (requested <= 0) return { error: msList.length ? 'Enter an estimate.' : 'Enter how long it will take, or add instructions to get milestones.' };
+    const need = E.round5(requested);
     return {
       kind: 'assignment', title, sa, cb, msList, need, rule,
       total: msList.length ? (override > 0 ? override + (all - open) : all) : need,
-      source: msList.length ? 'milestones' : hasInstructions(f) ? 'llm-placeholder' : 'student',
+      source: msList.length ? 'milestones' : fallback ? 'llm-placeholder' : personalized ? 'personal-history' : 'student',
+      studentEstimate: estimate ?? undefined,
     };
   }
   const min = Number(f.otherMin) || 0;

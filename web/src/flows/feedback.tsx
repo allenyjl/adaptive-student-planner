@@ -7,7 +7,7 @@ import * as U from '../domain/util';
 import * as E from '../domain/engine';
 import type { Block, Milestone, Task } from '../domain/types';
 import { store } from '../state/store';
-import { Button } from '../ui/controls';
+import { Button, Field } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { DISMISSED, Modal, openDialog } from '../ui/dialog';
 import { toast } from '../ui/toast';
@@ -84,7 +84,7 @@ function ProgressStep({ task, block, pos, done }: { task: Task; block: Block | n
   const submit = () => {
     const v = Math.round(Number(minutes));
     if (block && v === 0) { done({ none: true }); return; }
-    if (!(v > 0)) { setErr(block ? 'Enter the minutes you spent, or 0.' : 'Enter the minutes you spent.'); return; }
+    if (!Number.isSafeInteger(v) || v <= 0) { setErr(block ? 'Enter the minutes you spent, or 0.' : 'Enter the minutes you spent.'); return; }
     done({ minutes: v, doneIds: picked, pct: hadMs ? null : pct });
   };
   return (
@@ -148,8 +148,38 @@ async function skipAndReschedule(block: Block, task: Task) {
   }
 }
 
-async function processProgress(task: Task, block: Block | null, data: { minutes: number; doneIds: string[]; pct: number | null }) {
-  const t = taskOf(task.id)!;
+function ConfirmWorkTime({ title, loggedMin, done }: {
+  title: string;
+  loggedMin: number;
+  done: (minutes: number | null | typeof DISMISSED) => void;
+}) {
+  const [minutes, setMinutes] = useState(String(loggedMin));
+  const [error, setError] = useState('');
+  const confirm = () => {
+    const total = Number(minutes);
+    if (!Number.isSafeInteger(total) || total <= 0) {
+      setError('Enter a positive whole number of minutes.');
+      return;
+    }
+    done(total);
+  };
+  return (
+    <Modal title="Confirm total work time" subtitle={title} size="md" actions={[
+      <Button key="cancel" onClick={() => done(DISMISSED)}>Cancel</Button>,
+      <Button key="skip" onClick={() => done(null)}>Finish without confirming</Button>,
+      <Button key="confirm" kind="primary" onClick={confirm}>Confirm and finish</Button>,
+    ]}>
+      <Field label="Total active minutes" hint="Include all the time you spent on this assignment, even work you didn't log.">
+        <input type="number" min={1} step={1} value={minutes} onChange={(e) => { setMinutes(e.target.value); setError(''); }} />
+      </Field>
+      {error && <div className="form-error" role="alert">{error}</div>}
+    </Modal>
+  );
+}
+
+async function processProgress(task: Task, block: Block | null, data: { minutes: number; doneIds: string[]; pct: number | null }): Promise<Outcome> {
+  const t = taskOf(task.id);
+  if (!t || t.status !== 'active') return;
   const hadMs = t.milestones.length > 0;
   const open = t.milestones.filter((x) => !x.done);
   const picked = data.doneIds.length;
@@ -191,17 +221,28 @@ async function processProgress(task: Task, block: Block | null, data: { minutes:
     }
   }
 
+  let confirmedActualMin: number | undefined;
+  if (finished && t.originalEstimateMin !== undefined && !t.sample) {
+    const answer = await openDialog<number | null | typeof DISMISSED>((done) =>
+      <ConfirmWorkTime title={t.title} loggedMin={t.loggedMin + data.minutes} done={done} />,
+    );
+    if (answer === DISMISSED) return 'dismiss';
+    confirmedActualMin = answer ?? undefined;
+  }
+
   const out = store.commit((s) => {
-    const tk = E.task(s, task.id)!;
+    const tk = E.task(s, task.id);
+    if (!tk || tk.status !== 'active' || (block && E.block(s, block.id)?.state !== 'planned')) return null;
     if (block) E.markDone(s, block.id, data.minutes);
     if (finished) {
       tk.loggedMin += data.minutes;
-      const removed = E.completeTask(s, tk);
-      return { complete: true as const, removed, predicted: tk.predictedMin, actual: tk.loggedMin };
+      const removed = E.completeTask(s, tk, confirmedActualMin);
+      return { complete: true as const, removed, predicted: tk.predictedMin, actual: confirmedActualMin ?? tk.loggedMin };
     }
     const r = E.applyProgress(s, tk, { minutes: data.minutes, newlyDone: data.doneIds, pct: data.pct, credit: block ? E.len(block) : null, addMilestones, replaceUndone });
     return { complete: false as const, ...r };
   });
+  if (!out) return;
 
   if (out.complete) {
     toast('“' + t.title + '” is complete. Predicted ' + U.fmtDur(out.predicted) + ', actual ' + U.fmtDur(out.actual) + '.' + (out.removed ? ' ' + U.plural(out.removed, 'later session') + ' removed.' : ''), { tone: 'ok', ms: 9000 });
@@ -231,7 +272,7 @@ async function assignmentFeedback(task: Task, block: Block | null, pos?: { i: nu
   if ('dismiss' in d) return 'dismiss';
   if ('skip' in d) return;
   if ('none' in d) { if (block) await skipAndReschedule(block, task); return; }
-  await processProgress(task, block, d);
+  return processProgress(task, block, d);
 }
 
 /* ---------- feedback for a task that is not an assignment ----------

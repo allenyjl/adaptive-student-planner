@@ -527,10 +527,9 @@ export const applyProgress = (state: State, t: Task, p: Progress): { kind: Pace;
   return { kind, diffMin: diff, remainingMin: est };
 };
 
-// Finished: drop future sessions. A finished assignment's predicted-vs-actual total
-// becomes a training example; partial logs never do (they are lower bounds). Errands
-// and chores are not training examples: their time is never measured.
-export const completeTask = (state: State, t: Task) => {
+// Finished: drop future sessions and keep the assignment's estimate and work totals.
+export const completeTask = (state: State, t: Task, confirmedActualMin?: number) => {
+  if (t.status !== 'active') return 0;
   const future = state.blocks.filter((b) => b.taskId === t.id && b.kind === 'session' && b.state === 'planned' && b.start > state.now);
   const goneIds = new Set(future.map((b) => b.id));
   state.blocks = state.blocks.filter((b) => !goneIds.has(b.id));
@@ -545,6 +544,7 @@ export const completeTask = (state: State, t: Task) => {
     state.completed.push({
       taskId: t.id, title: t.title, course: t.course, type: t.type,
       predictedMin: t.predictedMin, actualMin: t.loggedMin, at: state.now, sample: !!t.sample,
+      originalEstimateMin: t.originalEstimateMin, confirmedActualMin,
     });
   }
   return future.length;

@@ -277,10 +277,11 @@ belongs in user-flows.md, phrased as an input.
   disabled until there is something to read. It opens the milestone editor with the
   assistant chat open, and then reads **Regenerate milestones**. **Add milestones myself**
   opens an empty editor with the chat closed.
-- The estimate area follows the input: with milestones, "Inflow prediction" shows the
-  open milestones' total; with instructions only, the placeholder estimate; with
-  neither, Hours and Minutes fields. An optional override (minutes, step 5) appears
-  next to a prediction.
+- With milestones, the estimate shows the total for open milestones. Without
+  milestones, the student can enter an original guess. Two confirmed same-course
+  assignments are enough to start personalizing that guess. An instruction-based
+  template supplies the estimate when the student leaves the guess blank.
+  A suggestion, template estimate, or milestone total can be overridden.
 - A repeating task that is not an assignment asks Starting / Between / And (a time of
   day) instead of Earliest / Latest.
 - Form checks: every task needs a name. Anchored: a date, an end after the start, and a
@@ -452,10 +453,10 @@ state = { v, now, onboarded, user, prefs, overrides[], notifications,
   taskId?, until}`. Scope "always" edits `prefs` directly.
 - **Task** (floating work; the to-do list): `{id, type: assignment|other, title, course,
   startAfter, completeBy|null, canSplit, rule, seriesId, dayWindow {from,to}|null,
-  allowedDays[]|null, needMin, totalMin, predictedMin, loggedMin, pace, progressPct,
+  allowedDays[]|null, needMin, totalMin, predictedMin, originalEstimateMin?, loggedMin, pace, progressPct,
   milestones[{id,title,estMin,done}], status: active|complete, sched:
   scheduled|partial|unscheduled|none, shortfallMin, instructions, prediction {model,
-  source: milestones|llm-placeholder|student, minutes, features}, predictionLog[],
+  source: milestones|llm-placeholder|student|personal-history, minutes, features}, predictionLog[],
   sample}`. A repeating task is one task per occurrence sharing a `seriesId`.
 - **Block** (anything on the calendar): `{id, kind: anchored|session, eventType: event|class
   (anchored only), course, title, start, end, taskId?, state: planned|done|skipped, anchored,
@@ -463,8 +464,9 @@ state = { v, now, onboarded, user, prefs, overrides[], notifications,
   (dragged there, or set aside for an assignment) and counts as anchored.
 - **Repeat rule**: `{freq: none|daily|weekly|monthly, every, days[0-6], mode: all|any,
   nth: 1-5 or -1 (last), ends: {type: never|on|after, date, count}}`.
-- `pending[]`: `{blockId, endedAt}` waiting feedback prompts. `completed[]`: training
-  examples `{predictedMin, actualMin, ...}`, finished assignments only.
+- `pending[]` stores `{blockId, endedAt}` for waiting feedback prompts. `completed[]`
+  stores finished assignments with predicted and logged minutes. Personal history
+  uses records with both `originalEstimateMin` and `confirmedActualMin`.
 - Durations are integer minutes; times are absolute milliseconds, with day boundaries from
   the local clock. Every seeded record has `sample: true`.
 - The TypeScript types for all of the above are in `src/domain/types.ts`. Saved data lives
@@ -564,7 +566,6 @@ Also marked in user-flows.md and in code comments.
 | Item | Kind | Where |
 | --- | --- | --- |
 | LLM milestones, estimate from instructions, chat | Placeholder | `src/domain/assistant.ts` |
-| Duration prediction (no trained model; milestone sums scaled by pace) | Placeholder | `E.applyProgress`, `prediction.model = placeholder-v0` |
 | Re-estimation math (pace blend, 0.5–2 clamp, 10% / 10 min tolerance) | Placeholder, team to refine | `E.applyProgress` |
 | Preferences collected and their defaults | Placeholder, team to refine | `E.DEFAULT_PREFS`, `PrefsForm` |
 | "Anytime" capped at 28 days | Prototype limit, to remove | `HORIZON_DAYS` in `engine.ts` |
