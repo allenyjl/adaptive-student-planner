@@ -3,7 +3,7 @@
 Status: **Proposed**, on branch `feat/backend-fastapi`. The team has not chosen the backend
 yet ([question 4](../plan/questions.md)); this is a skeleton to review, not a decision.
 
-A FastAPI server. There is no database and no accounts yet. The web app can save to it when
+A FastAPI server that keeps its data in a SQLite database. There are no accounts yet. The web app can save to it when
 switched on; see [web/README.md](../web/README.md#save-to-the-backend-optional-proposed).
 
 | Endpoint | What it does |
@@ -25,9 +25,29 @@ switched on; see [web/README.md](../web/README.md#save-to-the-backend-optional-p
 | `GET /sync` | Everything the server holds, in one answer, with a `storeId` that changes when the data is lost |
 | `POST /sync` | Applies many changes together (tasks, blocks, finished-assignment records, preferences): all of them, or none. Safe to retry |
 
-Tasks, blocks, finished-assignment records, and preferences are kept in memory for now: they are lost when the server
-restarts, and every caller sees the same ones. The web app's scheduling engine still decides where
-sessions go; the server stores what it decided.
+Tasks, blocks, finished-assignment records, and preferences are kept in a database, so they survive a
+restart. Every caller still sees the same ones (no accounts). Each request is one database
+transaction: its changes are saved together or not at all. The web app's scheduling engine still
+decides where sessions go; the server stores what it decided.
+
+## The database (proposed)
+
+SQLite, through SQLAlchemy, is a proposal: the team has not chosen a database
+([question 4](../plan/questions.md)). SQLite needs nothing hosted; the data is one file.
+
+- **Where the data goes:** the `DATABASE_URL` environment variable. Unset, it is
+  `sqlite:///./planner.db`, a file in `backend/` that git ignores. Delete the file to start over.
+  Moving to Postgres (or Supabase) means setting `DATABASE_URL` and adding a Postgres driver.
+- **How it is stored:** one table per kind (`tasks`, `blocks`, `completed`), one row per item, with
+  the item as JSON exactly as the web app sent it. `prefs` holds one row, and `meta` holds the
+  store id. The models in `app/models.py` stay the one description of each item, so adding a field
+  needs no database change. Blocks also keep `task_id` in its own column, to delete a task's blocks.
+- **Store id:** made once per database and kept, so `GET /sync` reports the same `storeId` across
+  restarts. It changes only when the database file is replaced.
+- **Tests** use a throwaway database file and never touch `planner.db`.
+- **Not yet:** migrations. Tables are created at startup if missing; changing a table's columns
+  will need a migration tool (for example Alembic) before real student data is stored. No
+  accounts or per-student ownership either.
 
 ## Setup
 
@@ -61,7 +81,8 @@ uv run ruff check . && uv run mypy app && uv run pytest
 ```
 app/main.py           the server and its endpoints
 app/models.py         the data shapes, mirroring web/src/domain/types.ts
-app/store.py          where data is kept (in memory, until a database is chosen)
+app/store.py          reading and saving each kind of item, for the endpoints
+app/db.py             the database connection and its tables
 tests/                tests for the endpoints and the models
 tests/fixtures/       the web app's own sample data, used as test input
 pyproject.toml        dependencies and tool settings

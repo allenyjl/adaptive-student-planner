@@ -1,23 +1,22 @@
 """Setup shared by every test file."""
 
+import os
+import tempfile
 from collections.abc import Iterator
 
-import pytest
+# Tests use their own database file, made fresh for each test run, never a real one: tests
+# delete everything. This runs before any test imports the app, so the app sees it first.
+_test_dir = tempfile.mkdtemp(prefix="planner-tests-")
+os.environ["DATABASE_URL"] = f"sqlite:///{_test_dir}/test.db"
 
-from app.store import (
-    get_block_store,
-    get_completed_store,
-    get_prefs_store,
-    get_task_store,
-)
+import pytest  # noqa: E402
+
+from app.db import reset_database  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def empty_stores() -> Iterator[None]:
+def empty_database() -> Iterator[None]:
     """Every test starts and ends with nothing saved."""
-    stores = (get_task_store(), get_block_store(), get_completed_store(), get_prefs_store())
-    for store in stores:
-        store.clear()
+    reset_database()
     yield
-    for store in stores:
-        store.clear()
+    reset_database()

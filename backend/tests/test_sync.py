@@ -247,12 +247,15 @@ def test_reading_and_saving_report_the_same_store_id() -> None:
     assert len(read) >= 16  # long enough that two servers never share one by chance
 
 
-def test_a_restarted_server_has_a_new_store_id() -> None:
-    """A restart loses the in-memory data, and the id is how the web app finds out."""
+def test_a_replaced_database_has_a_new_store_id() -> None:
+    """A new or emptied database has lost the data, and the id is how the web app finds out.
+
+    tests/test_database.py checks this against real database files.
+    """
     from uuid import uuid4
 
     before = client.get("/sync").json()["storeId"]
-    app.dependency_overrides[get_store_id] = lambda: uuid4().hex  # what a restart does
+    app.dependency_overrides[get_store_id] = lambda: uuid4().hex  # what a new database does
     try:
         assert client.get("/sync").json()["storeId"] != before
     finally:

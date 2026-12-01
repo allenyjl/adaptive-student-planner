@@ -14,6 +14,9 @@ Contents, in order:
 For tasks and blocks alike, fields the web app left out are left out of the answer too
 (response_model_exclude_unset), so an item comes back exactly as it was sent.
 
+Data is kept in a database (app/db.py). Each request is one transaction: its changes are
+saved together, or not at all.
+
 NOT YET: there are no accounts, so every caller sees the same data. Each task and block
 must belong to one student, checked on the server, before real data is stored.
 """
@@ -34,10 +37,12 @@ from app.models import (
     Task,
 )
 from app.store import (
+    BlockStore,
+    CompletedStore,
     DuplicateIdError,
     NotFoundError,
     PrefsStore,
-    Store,
+    TaskStore,
     get_block_store,
     get_completed_store,
     get_prefs_store,
@@ -52,9 +57,9 @@ app = FastAPI(title="Adaptive Student Planner API")
 # =============================================================================
 
 # Shorthand for "this endpoint needs the task store" and "... the block store".
-Tasks = Annotated[Store[Task], Depends(get_task_store)]
-Blocks = Annotated[Store[Block], Depends(get_block_store)]
-Completed = Annotated[Store[CompletedRecord], Depends(get_completed_store)]
+Tasks = Annotated[TaskStore, Depends(get_task_store)]
+Blocks = Annotated[BlockStore, Depends(get_block_store)]
+Completed = Annotated[CompletedStore, Depends(get_completed_store)]
 SavedPrefs = Annotated[PrefsStore, Depends(get_prefs_store)]
 StoreId = Annotated[str, Depends(get_store_id)]
 
@@ -107,7 +112,7 @@ def with_changes[T: ApiModel](
         ) from None
 
 
-def check_task_exists(block: Block, tasks: Store[Task]) -> None:
+def check_task_exists(block: Block, tasks: TaskStore) -> None:
     """A block that names a task must name one that exists."""
     if block.task_id is not None and not tasks.has(block.task_id):
         raise invalid(
@@ -203,7 +208,7 @@ def delete_task(task_id: str, tasks: Tasks, blocks: Blocks) -> None:
         tasks.remove(task_id)
     except NotFoundError:
         raise not_found("task", task_id) from None
-    blocks.remove_where(lambda block: block.task_id == task_id)
+    blocks.remove_for_tasks([task_id])
 
 
 # =============================================================================
@@ -378,7 +383,7 @@ def delete_completed(task_id: str, completed: Completed) -> None:
 # =============================================================================
 
 
-def check_change_set(changes: ChangeSet, tasks: Store[Task]) -> None:
+def check_change_set(changes: ChangeSet, tasks: TaskStore) -> None:
     """Refuse a change set that contradicts itself or would leave a block without its task.
 
     Raises the error to send back. Runs before anything is saved.
@@ -473,11 +478,11 @@ def sync(
     # 1. Check everything. Nothing has been saved yet, so failing here changes nothing.
     check_change_set(changes, tasks)
 
-    # 2. Apply. No step below can fail.
+    # 2. Apply. All of it happens in one database transaction, so if anything fails
+    #    partway, everything below is undone.
     blocks_deleted = sum(blocks.discard(block_id) for block_id in changes.blocks.delete)
     tasks_deleted = sum(tasks.discard(task_id) for task_id in changes.tasks.delete)
-    deleted_task_ids = set(changes.tasks.delete)
-    blocks_deleted += blocks.remove_where(lambda block: block.task_id in deleted_task_ids)
+    blocks_deleted += blocks.remove_for_tasks(changes.tasks.delete)
     for task in changes.tasks.save:
         tasks.save(task)
     for block in changes.blocks.save:

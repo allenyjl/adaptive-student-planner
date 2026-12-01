@@ -158,14 +158,36 @@ clicked through it in a browser yet.
   produce. Both branches edit `web/src/flows/addTask.tsx`, `web/README.md`, and this file, so
   the second to merge has conflicts to resolve. Its estimates read finished-assignment
   records, which this branch now saves to the server.
-- A teammate is working on the database. It replaces `backend/app/store.py`; the endpoints
-  only call that file's methods. Milestones live inside each task, so they need no routes or
+- The database work is on `thakia/database` (see [Database](#database-proposed-branch-thakiadatabase)
+  below). It replaces `backend/app/store.py`; the endpoints only call that file's methods. Milestones live inside each task, so they need no routes or
   store of their own; whether they become a JSON column or a table is the database's choice.
 - Not built: a database, accounts and per-student ownership, and server storage for pending
   feedback, temporary relaxations, and notification settings.
 - Clock times ("09:00") are in the student's timezone, which is not stored anywhere yet.
 - The root README still says there is no backend. Allen owns it; update it with the PR.
 - `syllabus-testset/` is untracked and belongs to the separate `feat/course-doc-import` work.
+
+## Database (proposed, branch `thakia/database`)
+
+Status: Proposed by Thakia Waksanga, built with AI assistance on 2026-12-01. Uncommitted in the
+working tree. Not reviewed or adopted by the team; the database choice is still open
+([question 4](questions.md)). Thakia chose SQLite through SQLAlchemy for now, Postgres later,
+and scoped this pass to replacing the in-memory store only (no accounts).
+
+- New `backend/app/db.py`: the engine (from `DATABASE_URL`, default `backend/planner.db`), the
+  tables, and one transaction per request. `backend/app/store.py` keeps the same methods, now
+  backed by tables; `remove_where` became `BlockStore.remove_for_tasks`. `main.py` changes only
+  types and those two calls. Items are stored as JSON rows; see the
+  [backend README](../backend/README.md#the-database-proposed).
+- The store id now lives in the database, so it stays the same across restarts.
+- Dependency added: `sqlalchemy` (in `pyproject.toml` and `uv.lock`). `.gitignore` now ignores
+  `*.db` files.
+- Verified: `./scripts/check.sh` passed (119 web tests, 120 backend tests, including new
+  `tests/test_database.py`: survives a restart, a failed sync saves nothing). A live server kept
+  a saved task and its store id across a real restart.
+- Next, for Thakia and the team: review and commit; decide on migrations (Alembic) before real
+  data; accounts and per-student ownership are a separate step. The web app's sync code was not
+  changed and was not re-run in a browser against the database.
 
 ## Next step
 
