@@ -47,6 +47,8 @@ export const sessionsOf = (s: State, taskId: string) =>
 // Render the whole app on top of `state`, opened on `route`.
 export function renderApp(state: State, route = 'plan') {
   window.location.hash = '#/' + route;
+  const pinned = state.now;
+  store.clock = () => pinned; // pin "the real time" to the test's date, so the app's clock stays put
   store.replace(state);
   const user = userEvent.setup();
   render(<App />);

@@ -189,6 +189,7 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: 
 
 /* ---------- calendar ---------- */
 .legend { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.legend-below { margin: 192px 0 0; } /* about 2 inches below the calendar */
 .leg { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
 .leg-flex { background: var(--accent); color: #fff; }
 .leg-anchored { background: var(--tint); color: var(--ink); border: 1px solid var(--line); }

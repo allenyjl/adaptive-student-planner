@@ -299,15 +299,22 @@ function BlockEl({ s, info, colDay, gridRef }: { s: State; info: Piece; colDay: 
 export function PlanView() {
   const s = useAppState();
   const [mode, setModeState] = useState(kept.mode);
-  const [anchor, setAnchorDay] = useState(kept.anchor ?? U.startOfDay(s.now));
+  // The day shown. null follows today, so the view moves on by itself at midnight; Previous
+  // and Next pick a fixed day, and Today goes back to following.
+  const [picked, setPicked] = useState(kept.anchor);
+  const anchor = picked ?? U.startOfDay(s.now);
   const setMode = (m: 'week' | 'day') => { kept.mode = m; setModeState(m); };
-  const goTo = (d: number) => { kept.anchor = d; setAnchorDay(d); };
+  const goTo = (d: number | null) => { kept.anchor = d; setPicked(d); };
   const gridRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Scroll so the current time is in view, an hour below the top.
+  const scrollToNow = () => {
+    if (scrollRef.current) scrollRef.current.scrollTop = Math.max(0, (U.minutesOfDay(store.state.now) / 60 - 1 - START_H) * HOUR);
+  };
   useLayoutEffect(() => {
-    // The scroll position is kept between visits. The first view scrolls to 7 AM, or to
-    // an hour before now if that is earlier.
-    if (scrollRef.current) scrollRef.current.scrollTop = kept.scrollTop != null ? kept.scrollTop : Math.max(0, (Math.min(7, U.minutesOfDay(store.state.now) / 60 - 1) - START_H) * HOUR);
+    // The scroll position is kept between visits. The first view shows the current time.
+    if (kept.scrollTop != null && scrollRef.current) scrollRef.current.scrollTop = kept.scrollTop;
+    else scrollToNow();
   }, []);
 
   const days = mode === 'day' ? [U.startOfDay(anchor)] : Array.from({ length: 7 }, (_, i) => U.addDays(U.startOfWeek(anchor), i));
@@ -343,19 +350,10 @@ export function PlanView() {
             <button type="button" className={mode === 'day' ? 'is-on' : ''} aria-pressed={mode === 'day'} onClick={() => { setMode('day'); if (U.startOfWeek(anchor) !== U.startOfWeek(s.now)) goTo(U.startOfDay(anchor)); }}>Day</button>
           </div>
           <Button icon="chevronLeft" aria="Previous" onClick={() => goTo(U.addDays(anchor, -step))} />
-          <Button onClick={() => goTo(U.startOfDay(s.now))}>Today</Button>
+          <Button onClick={() => { goTo(null); scrollToNow(); }}>Today</Button>
           <Button icon="chevron" aria="Next" onClick={() => goTo(U.addDays(anchor, step))} />
           <Button kind="primary" icon="plus" id="add-task-btn" onClick={() => addTask({ when: 'floating' })}>Add task</Button>
         </div>
-      </div>
-      <div className="legend">
-        <span className="leg leg-flex"><Icon name="waves" size={12} /> Floating work</span>
-        <span className="leg leg-anchored"><Icon name="anchor" size={11} /> Anchored event</span>
-        <span className="leg leg-class">Class</span>
-        <span className="leg leg-anchored-session"><Icon name="anchor" size={11} /> Anchored by you</span>
-        <span className="leg leg-skipped">Skipped</span>
-        <span className="leg leg-done"><Icon name="check" size={11} /> Done</span>
-        <span className="muted leg-hint">Drag a block to move it. Click any block for details, or an empty slot to add an anchored task.</span>
       </div>
       {attention.length ? (
         <div className="banner banner-warn" role="status">
@@ -385,8 +383,10 @@ export function PlanView() {
           <div className="cal-scroll" ref={scrollRef} onScroll={(e) => { kept.scrollTop = e.currentTarget.scrollTop; }}>
             <div className="cal-body" ref={gridRef} style={{ gridTemplateColumns: colTpl }}>
               <div className="cal-gutter" style={{ height: (END_H - START_H) * HOUR + 'px' }}>
-                {Array.from({ length: END_H - START_H }, (_, i) => (
-                  <span key={i} style={{ top: i * HOUR - 7 + 'px' }}>{i === 0 ? '' : U.clockLabel(String(START_H + i).padStart(2, '0') + ':00')}</span>
+                {/* Every hour line is labeled, midnight at both ends. A label is centred on its line,
+                    except the first and last, which are kept inside so they are not cut off. */}
+                {Array.from({ length: END_H - START_H + 1 }, (_, i) => (
+                  <span key={i} style={{ top: U.clamp(i * HOUR - 7, 0, (END_H - START_H) * HOUR - 14) + 'px' }}>{U.clockLabel(String((START_H + i) % 24).padStart(2, '0') + ':00')}</span>
                 ))}
               </div>
               {days.map((day) => {
@@ -403,6 +403,15 @@ export function PlanView() {
             </div>
           </div>
         </div>
+      </div>
+      <div className="legend legend-below">
+        <span className="leg leg-flex"><Icon name="waves" size={12} /> Floating work</span>
+        <span className="leg leg-anchored"><Icon name="anchor" size={11} /> Anchored event</span>
+        <span className="leg leg-class">Class</span>
+        <span className="leg leg-anchored-session"><Icon name="anchor" size={11} /> Anchored by you</span>
+        <span className="leg leg-skipped">Skipped</span>
+        <span className="leg leg-done"><Icon name="check" size={11} /> Done</span>
+        <span className="muted leg-hint">Drag a block to move it. Click any block for details, or an empty slot to add an anchored task.</span>
       </div>
     </>
   );

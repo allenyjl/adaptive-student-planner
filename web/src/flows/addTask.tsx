@@ -242,7 +242,7 @@ function AddTask({ opts, done }: { opts: { when?: 'anchored' | 'floating'; start
   );
 
   const submit = () => {
-    const c = collect(f, f.milestones ? normalizeMilestones(f.milestones) : [], studentEstimate);
+    const c = collect(f, f.milestones ? normalizeMilestones(f.milestones) : [], studentEstimate, s.now);
     if ('error' in c) { setErr(c.error); setRefusals((n) => n + 1); return; }
     done({ c, f });
   };

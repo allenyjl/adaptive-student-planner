@@ -169,8 +169,8 @@ clicked through it in a browser yet.
 
 ## Database (proposed, branch `thakia/database`)
 
-Status: Proposed by Thakia Waksanga, built with AI assistance on 2026-12-01. Uncommitted in the
-working tree. Not reviewed or adopted by the team; the database choice is still open
+Status: Proposed by Thakia Waksanga, built with AI assistance on 2026-12-01. Committed as
+`e2cebf3` on `thakia/database`. Not reviewed or adopted by the team; the database choice is still open
 ([question 4](questions.md)). Thakia chose SQLite through SQLAlchemy for now, Postgres later,
 and scoped this pass to replacing the in-memory store only (no accounts).
 
@@ -185,6 +185,17 @@ and scoped this pass to replacing the in-memory store only (no accounts).
 - Verified: `./scripts/check.sh` passed (119 web tests, 120 backend tests, including new
   `tests/test_database.py`: survives a restart, a failed sync saves nothing). A live server kept
   a saved task and its store id across a real restart.
+- **Real-time clock and calendar fixes (web app), on branch `thakia/calendar-clock`** (built on
+  `thakia/database`). At Thakia's request, the app's clock now follows
+  the real time instead of a frozen demo clock (`store.tick`, every 15 seconds and on returning
+  to the tab). The Prototype controls still jump ahead (`store.jump`, remembered as `aheadMs`),
+  and Reset returns to the real time. This touches Howard's web app: `App.tsx`, `store.ts`,
+  `seed.ts`, `types.ts`, the test helper, `web/README.md`, and `web/DESIGN.md`; he should review
+  it. New tests in `web/src/state/clock.test.ts`. Sample data made on a weekend or late at night
+  can bunch up (an old known issue the weekday start avoided). Also on that branch: the week
+  view follows today and opens at the current time, every hour from 12 AM to 12 AM is labeled,
+  the legend sits below the calendar, and Add task refuses anything already over (tests in
+  `web/src/flows/addTaskForm.test.ts`).
 - Next, for Thakia and the team: review and commit; decide on migrations (Alembic) before real
   data; accounts and per-student ownership are a separate step. The web app's sync code was not
   changed and was not re-run in a browser against the database.

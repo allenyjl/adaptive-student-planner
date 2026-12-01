@@ -1,6 +1,6 @@
 /* App shell: sidebar navigation, hash routing, the feedback badge, and the
-   "Prototype controls" panel that fast-forwards the demo clock so you can see flow 2
-   without waiting for a real session to end. */
+   "Prototype controls" panel. The app's clock follows the real time; the panel can jump it
+   ahead so you can see flow 2 without waiting for a real session to end. */
 import { useEffect, useState } from 'react';
 import * as U from './domain/util';
 import * as E from './domain/engine';
@@ -33,7 +33,10 @@ function afterAdvance(added: string[]) {
   // In real use the pop-up appears when the student next opens the app. The demo shows it right away.
   if (!anyDialogOpen()) setTimeout(() => openPending(), 300);
 }
-const advanceTo = (ts: number) => afterAdvance(store.advance(ts));
+const advanceTo = (ts: number) => afterAdvance(store.jump(ts));
+
+// How often the app's clock catches up with the real time.
+const TICK_MS = 15 * 1000;
 
 function endNext() {
   const s = store.state;
@@ -43,7 +46,7 @@ function endNext() {
 }
 
 async function reset() {
-  if (!(await confirmDialog({ title: 'Reset sample data?', message: 'This clears everything you added and restarts the demo clock.', confirmLabel: 'Reset', danger: true }))) return;
+  if (!(await confirmDialog({ title: 'Reset sample data?', message: 'This clears everything you added and sets the clock back to the real time.', confirmLabel: 'Reset', danger: true }))) return;
   const was = store.state.onboarded;
   store.reset();
   store.commit((s) => { s.onboarded = was; });
@@ -56,14 +59,14 @@ function DemoControls() {
     <aside className="demo" aria-label="Prototype controls">
       <details open={window.innerWidth > 900}>
         <summary>Prototype controls <span className="tag">sample data</span></summary>
-        <div className="demo-clock" id="demo-clock" aria-live="polite">{'Demo time: ' + U.fmtDay(s.now) + ', ' + U.fmtTime(s.now)}</div>
+        <div className="demo-clock" id="demo-clock">{(s.aheadMs ? 'Demo time (ahead): ' : 'Now: ') + U.fmtDay(s.now) + ', ' + U.fmtTime(s.now)}</div>
         <div className="demo-btns">
           <Button kind="primary" small id="demo-end" onClick={endNext}>End next session</Button>
           <Button small id="demo-hour" onClick={() => advanceTo(store.state.now + U.HOUR)}>+1 hour</Button>
           <Button small id="demo-day" onClick={() => advanceTo(U.addDays(store.state.now, 1))}>+1 day</Button>
           <Button small id="demo-reset" onClick={reset}>Reset</Button>
         </div>
-        <p className="hint">Real sessions end on their own. These buttons move a demo clock forward so you can try the after-session flow now.</p>
+        <p className="hint">The clock follows the real time, so real sessions end on their own. These buttons jump it ahead so you can try the after-session flow now; Reset returns to the real time.</p>
       </details>
     </aside>
   );
@@ -82,8 +85,17 @@ export function App() {
   useEffect(() => {
     if (booted) return; // once per page load, even when React runs effects twice in development
     booted = true;
+    store.tick(); // catch up with the real time; sessions that ended meanwhile wait below
     if (!store.state.onboarded) onboarding();
     else if (store.state.pending.length) setTimeout(() => openPending(), 600); // "next visit" pop-up
+  }, []);
+  useEffect(() => {
+    // Keep the clock on the real time while the app is open, and catch up on return to the tab.
+    const catchUp = () => afterAdvance(store.tick());
+    const timer = setInterval(catchUp, TICK_MS);
+    const onVisible = () => { if (document.visibilityState === 'visible') catchUp(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, []);
 
   return (

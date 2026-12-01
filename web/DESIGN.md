@@ -118,14 +118,16 @@ The Figma has no variables or tokens, so colors and sizes were read from screens
 
 **Shell.** Left sidebar (hash routes): Dashboard `#/dashboard`, Weekly Plan `#/plan`
 (default), Tasks `#/tasks`, Settings `#/settings`. Below them: a **Session feedback**
-button with a count of waiting prompts, the **Prototype controls** panel (demo clock;
+button with a count of waiting prompts, the **Prototype controls** panel (the current time, or how far ahead it was jumped;
 "End next session", "+1 hour", "+1 day", "Reset"), and a user card. Under 900px the
 sidebar becomes a top bar. Every page except Settings has an **Add task** button.
 
 **Weekly Plan.** Header with the week's dates, Week/Day toggle, previous / Today / next,
-Add task. A legend, a warning banner listing tasks not fully scheduled (each with
-"Fix"), then the calendar: all 24 hours at 52px per hour, scrolled to about 7 AM at
-first, hatched bands outside work hours, a red now-line. Blocks that overlap sit side by
+Add task. A warning banner listing tasks not fully scheduled (each with "Fix"), then
+the calendar, with the legend (color key and usage hint) below it. The calendar: all 24 hours at 52px per hour, scrolled to an hour before
+the current time at first, hatched bands outside work hours, a red now-line. The view
+follows today (it moves to the next week at Sunday midnight) until previous or next picks
+another week; Today goes back to following and scrolls to the current time. Blocks that overlap sit side by
 side; a block that crosses midnight appears in both days. Clicking an empty slot opens
 Add task as an anchored task at that time. Dragging a floating block moves and anchors it;
 dragging an anchored event or class changes its time (asking this one or all repeats if it
@@ -257,8 +259,8 @@ belongs in user-flows.md, phrased as an input.
   What a drop does to the schedule is in user-flows.md. Draggable blocks set
   `touch-action: none`, so a touch drag moves the block instead of scrolling.
 - Enter or Space on a focused block opens its details.
-- The scroll position is kept when the page redraws. The first view scrolls to 7 AM, or to
-  an hour before now if that is earlier.
+- The scroll position is kept when the page redraws. The first view scrolls to an hour
+  before the current time.
 - Overlapping blocks share the column width, side by side.
 
 **Add task**
@@ -269,6 +271,11 @@ belongs in user-flows.md, phrased as an input.
   an hour.
 - Start after and Earliest default to today, with times optional. Course suggests
   courses already in use.
+- Nothing can be added that is already over, judged by the app's clock: an anchored task
+  that has ended, an assignment whose deadline has passed, a task whose latest time has
+  passed, or a repeating task that starts on a day before today. An anchored task that has
+  started but not ended is allowed. A Start after or Earliest in the past is allowed; work
+  is only ever placed from now on.
 - The anchored form shows live overlap hints as the times change: for classes, "That is
   allowed"; for anything else, "You will be asked whether to move it or keep both".
 - "Counts toward an assignment" appears only for type Event and lists active
@@ -385,7 +392,7 @@ belongs in user-flows.md, phrased as an input.
 
 - Durations "1h 30m", "45m"; times "9 AM", "8:30 PM"; days "Tue, Oct 6".
 - Every control has a label and every dialog a title. Overlap hints, the does-not-fit
-  preview, the chat, and the demo clock are live regions; toasts are status messages.
+  preview and the chat are live regions (the clock is not: it would be read out every minute); toasts are status messages.
   Reduced motion turns off transitions. Keyboard users move blocks with Move or Edit time.
 
 ## 5. Architecture
@@ -406,7 +413,7 @@ web/
       assistant.ts           placeholder LLM: generate(), estimate(), reply()
       engine.test.ts         31 engine tests
     state/
-      store.ts               state, commit/subscribe, persistence, demo clock; useAppState()
+      store.ts               state, commit/subscribe, persistence, the clock; useAppState()
       seed.ts                sample data
     ui/                      Icon, Button, Field, dialog stack (openDialog, Modal), toasts
     components/              MilestoneEditor, RepeatEditor, PrefsForm
@@ -417,7 +424,7 @@ web/
       feedback.tsx           after-session feedback, log progress, mark done
       validation/            flowchart tests, one per path (plan/uiux/flow-validation.md)
     views/                   PlanView, TasksView, DashboardView, SettingsView (+ onboarding)
-    test/                    test setup and helpers (a fixed demo clock and small states)
+    test/                    test setup and helpers (a pinned clock and small states)
 ```
 
 - **Two layers.** `src/domain/` is plain TypeScript with no React, so the scheduling rules
@@ -445,8 +452,11 @@ state = { v, now, onboarded, user, prefs, overrides[], notifications,
           tasks[], blocks[], pending[], completed[] }
 ```
 
-- `now`: the **demo clock** (ms). Starts 8 AM on the next weekday. Moved only by the
-  Prototype controls.
+- `now`: the app's **clock** (ms). Follows the real time: `store.tick()` runs at startup,
+  every 15 seconds, and on returning to the tab, and moves it to the real time plus
+  `aheadMs`, in whole minutes, never backwards. Sessions that end on the way queue prompts.
+- `aheadMs`: how far the Prototype controls jumped the clock past the real time
+  (`store.jump`). Reset sets it back to 0. Missing in data saved before this existed.
 - `prefs`: `workStart, workEnd, sessionMin, minSession, maxSession, breakMin, energy,
   bufferDays`. A `workEnd` at or before `workStart` is the next day; equal means 24 hours.
 - `overrides[]`: temporary relaxations `{scope: task|week|fortnight, workEnd?, bufferDays?,
@@ -491,7 +501,7 @@ Each rule area in user-flows.md and the code that implements it.
 | Relaxing | `E.addOverride`, `E.prefsFor`, `E.previewFit` | "Later" cut-off is measured from the work start, so 2 AM beats 11 PM |
 | Overlaps, edits, delete | `E.overlapsOf`, `E.unplaceSession`, `E.editBlockTime`; `resolveOverlaps`, `editBlock` (`flows/schedule.tsx`) | Each overlapped block is asked about once per action. The planner never creates overlaps itself |
 | Dragging blocks | `BlockEl` (pointer handlers), `moveTo`, `moveScope` in `views/PlanView.tsx` | A floating session becomes anchored where it lands. An anchored event or class goes through `E.editBlockTime`, the same path as Edit time; a repeating one first asks `moveScope`, and Cancel leaves it in place. Every drop then runs `resolveOverlaps`. Drag mechanics are in section 4, "UI rules" |
-| Prompts | `E.promptKind`, `E.queuePrompts` | Queued when the demo clock passes a session's end; the badge counts `pending`. A task that is not an assignment is only asked about when no later session of it is planned |
+| Prompts | `E.promptKind`, `E.queuePrompts` | Queued when the clock passes a session's end; the badge counts `pending`. A task that is not an assignment is only asked about when no later session of it is planned |
 | Missed assignment session (0 minutes) | `E.skipBlock` then `E.reconcile` | The block stays as `skipped`; reconcile places the missing minutes as new floating sessions |
 | Not an assignment, not done yet | `E.notDoneYet` then `resolveOverlaps` and `E.reconcile` | The remaining minutes become the task's `needMin`. Extend grows and anchors the same block (it is queued again if its new end has passed); continue adds an anchored block at now; later leaves it to the fit check |
 | Re-estimation | `E.applyProgress` | Placeholder math, marked in code |
@@ -521,7 +531,7 @@ Each rule area in user-flows.md and the code that implements it.
 
 ## 8. Sample data
 
-Seeded by `src/state/seed.ts`, every record flagged `sample: true`, relative to the demo clock
+Seeded by `src/state/seed.ts`, every record flagged `sample: true`, relative to the clock when it is made
 (8 AM on a weekday):
 
 - **Classes** (Class events, five weeks): CS 220 Lecture Mon/Wed/Fri 9:00–10:15,
@@ -570,7 +580,7 @@ Also marked in user-flows.md and in code comments.
 | Preferences collected and their defaults | Placeholder, team to refine | `E.DEFAULT_PREFS`, `PrefsForm` |
 | "Anytime" capped at 28 days | Prototype limit, to remove | `HORIZON_DAYS` in `engine.ts` |
 | Never-ending repeats created 8 weeks ahead | Prototype limit, to remove | `GEN_WEEKS` in `engine.ts` |
-| Demo clock and "End next session" | Prototype only | `App.tsx`, `store.advance` |
+| Jumping the clock ahead and "End next session" | Prototype only | `App.tsx`, `store.jump` |
 | Uploaded files and links not read | Prototype only | `instructions()` in `flows/addTask.tsx` |
 | Notifications other than session feedback | Prototype only | Settings switches do nothing |
 | Storage in localStorage, no accounts or backend | Prototype only | `src/state/store.ts` |
@@ -591,7 +601,9 @@ Recorded because each is a trap for a rebuild.
   assignment. It can no longer be dismissed.
 - Toast text named the earliest session instead of the one just added; toasts covered
   dialog buttons and page headers.
-- Seeding the demo clock on a weekend piled the week into two days.
+- Seeding the demo clock on a weekend piled the week into two days. (The clock now follows
+  the real time, so sample data made on a weekend or late at night can bunch up again.
+  Reset on a weekday morning for the typical-looking week.)
 - A repeat starting beyond the 28-day horizon could never fit and raised a false "does
   not fit" warning. Work with its own deadline is no longer capped.
 - The 8-week cap for never-ending repeats also cut "after N times" short. Only "never"

@@ -2,7 +2,7 @@
 
 Inflow is the browser app for adding assignments, planning work sessions, and
 reporting progress. It uses React, TypeScript, and Vite. The app stores state in the
-current browser and uses a demo clock to let you try session feedback immediately.
+current browser and follows the real time, with buttons that jump the clock ahead so you can try session feedback immediately.
 
 Saving to a backend is proposed and optional, and off by default; see
 [Save to the backend](#save-to-the-backend-optional-proposed).
@@ -56,7 +56,7 @@ What to know:
 
 - The scheduling engine still runs in the browser. The server stores what it decided.
 - Tasks, calendar blocks, finished-assignment records, and preferences go to the server.
-  Feedback still waiting, temporary relaxations, notification settings, and the demo clock
+  Feedback still waiting, temporary relaxations, notification settings, and the clock
   stay in the browser.
 - The backend keeps data in memory, so it forgets everything when it restarts (which
   `fastapi dev` does on every code change). The app notices and sends everything again.
@@ -85,7 +85,7 @@ The flowchart tests are mapped node by node to the charts in
 
 The scheduling engine and feedback flows run in the browser. Personal estimates use
 confirmed assignment totals stored in that browser. The instruction-based estimate
-and assistant features use templates. The app uses a demo clock and local storage.
+and assistant features use templates. The app keeps its clock in local storage; it follows the real time.
 See [the prototype limits](DESIGN.md#10-placeholders-and-prototype-limits).
 
 ### Try personal duration estimates
@@ -105,7 +105,8 @@ browser across reloads. [Estimator implementation and tests](../plan/specs/durat
 
 ## Try the flows
 
-The demo clock starts at 8 AM on a weekday. Seed data: three classes (Class events), a
+The clock follows the real time; sample data is laid out around the moment it is first made
+(or reset). Seed data: three classes (Class events), a
 gym routine and a dentist appointment (anchored events), laundry (weekly on Sat or Sun,
 10 AM to 8 PM), and five other floating tasks already scheduled.
 
@@ -133,7 +134,7 @@ gym routine and a dentist appointment (anchored events), laundry (weekly on Sat 
 
 **Flow 2: after a session** (Prototype controls in the sidebar)
 
-1. **End next session** advances the demo clock to the next session that needs
+1. **End next session** jumps the clock ahead to the next session that needs
    feedback and opens its dialog.
 2. Assignment: enter the minutes spent; **0** greys the session out and reschedules it.
    Otherwise, check which milestones are done (or, without milestones, set the slider).

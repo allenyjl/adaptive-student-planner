@@ -152,7 +152,8 @@ export interface Notifications {
 
 export interface State {
   v: number;
-  now: number; // the demo clock
+  now: number; // the app's clock: the real time, plus aheadMs
+  aheadMs?: number; // how far the prototype controls moved the clock past the real time
   onboarded?: boolean;
   user?: { name: string; email: string };
   prefs: Prefs;

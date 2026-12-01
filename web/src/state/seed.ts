@@ -17,15 +17,13 @@ function task(over: Partial<Task> & { needMin: number }): Task {
 }
 const ms = (list: [string, number][]): Milestone[] => list.map(([title, estMin]) => ({ id: U.uid('m'), title, estMin, done: false }));
 
-export function seed(): State {
-  // The demo clock starts at 8 AM on the next weekday (today, if it is one), so the week looks typical.
-  let start = U.startOfDay(Date.now());
-  while ([0, 6].includes(new Date(start).getDay())) start = U.addDays(start, 1);
-  const now = U.atClock(start, '08:00');
+export function seed(realNow: number = Date.now()): State {
+  // The sample plan starts at the real time (to the minute), and the app's clock follows it.
+  const now = Math.floor(realNow / U.MIN) * U.MIN;
   const today = U.startOfDay(now);
   const monday = U.startOfWeek(now);
   const state: State = {
-    v: VERSION, now, onboarded: false, user: { name: 'Maya Chen', email: 'maya.chen@upenn.edu' },
+    v: VERSION, now, aheadMs: 0, onboarded: false, user: { name: 'Maya Chen', email: 'maya.chen@upenn.edu' },
     prefs: Object.assign({}, E.DEFAULT_PREFS), overrides: [],
     notifications: { upcoming: true, deadlines: true, changes: true, weekly: false, feedback: true },
     tasks: [], blocks: [], pending: [], completed: [],

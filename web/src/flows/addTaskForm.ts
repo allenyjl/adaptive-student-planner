@@ -95,10 +95,12 @@ export type Collected =
   | { kind: 'other'; title: string; sa?: number; cb?: number; startDay?: number; need: number; rule: RepeatRule };
 
 // The task the form describes, or the first failing check as one message.
+// `now` is the app's clock: nothing can be added that has already ended or is already due.
 export function collect(
   f: TaskForm,
   msList: Milestone[],
   studentEstimate: ReturnType<typeof getStudentEstimate>,
+  now: number,
 ): Collected | { error: string } {
   const title = f.title.trim();
   if (!title) return { error: 'Give the task a name.' };
@@ -110,6 +112,7 @@ export function collect(
     const day = U.fromInputDate(f.fDate);
     if (Number.isNaN(day)) return { error: 'Choose a date.' };
     if (!f.fStart || !f.fEnd || U.atClock(day, f.fEnd) <= U.atClock(day, f.fStart)) return { error: 'The end time must be after the start time.' };
+    if (U.atClock(day, f.fEnd) <= now) return { error: 'That time has already passed. Choose a later date or time.' };
     if (f.evType === 'class' && !f.course.trim()) return { error: 'Enter the course for this class.' };
     return { kind: 'anchored', title, day, rule };
   }
@@ -123,6 +126,7 @@ export function collect(
       const d = U.fromInputDate(f.due);
       cb = f.dueTime ? U.atClock(d, f.dueTime) : U.endOfDay(d);
       if (cb <= sa) return { error: 'The deadline is before the start.' };
+      if (cb <= now) return { error: 'That deadline has already passed. Choose a later date or time.' };
     }
     if (msList.some((m) => !m.title.trim())) return { error: 'Every milestone needs a name.' };
     const open = msList.filter((m) => !m.done).reduce((n, m) => n + m.estMin, 0);
@@ -151,6 +155,7 @@ export function collect(
   const startDay = U.fromInputDate(f.winStart);
   if (Number.isNaN(startDay)) return { error: f.rule.freq === 'none' ? 'Choose the earliest day.' : 'Choose the day it starts.' };
   if (rule.freq !== 'none') {
+    if (startDay < U.startOfDay(now)) return { error: 'That start day has already passed. Choose today or later.' };
     if (f.winStartTime && f.winEndTime && f.winEndTime <= f.winStartTime) return { error: 'The time of day ends before it starts.' };
     if (f.winStartTime && f.winEndTime && (U.atClock(0, f.winEndTime) - U.atClock(0, f.winStartTime)) / U.MIN < min && f.otherSplit === false) return { error: 'The time of day is shorter than the task.' };
     return { kind: 'other', title, startDay, need: min, rule };
@@ -160,5 +165,6 @@ export function collect(
   const endDay = U.fromInputDate(f.winEnd);
   const cb = f.winEndTime ? U.atClock(endDay, f.winEndTime) : U.endOfDay(endDay);
   if (cb <= sa) return { error: 'The latest time is before the earliest.' };
+  if (cb <= now) return { error: 'The latest time has already passed. Choose a later date or time.' };
   return { kind: 'other', title, sa, cb, need: min, rule };
 }
