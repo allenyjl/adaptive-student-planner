@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import * as U from '../domain/util';
 import * as E from '../domain/engine';
 import * as A from '../domain/assistant';
+import { MIN_DURATION_HISTORY } from '../domain/durationEstimate';
 import type { Block, State, Task } from '../domain/types';
 import { store, useAppState } from '../state/store';
 import { Button, Field } from '../ui/controls';
@@ -16,7 +17,7 @@ import { DISMISSED, Modal, openDialog } from '../ui/dialog';
 import { toast } from '../ui/toast';
 import { RepeatEditor } from '../components/RepeatEditor';
 import { MilestoneEditor, normalizeMilestones } from '../components/MilestoneEditor';
-import { collect, hasInstructions, llmEstimate, newTaskForm, type Collected, type InstrKind, type TaskForm } from './addTaskForm';
+import { collect, getStudentEstimate, hasInstructions, llmEstimate, newTaskForm, type Collected, type InstrKind, type TaskForm } from './addTaskForm';
 import { report, resolveOverlaps, settle } from './schedule';
 
 type Keys<V> = { [K in keyof TaskForm]: TaskForm[K] extends V ? K : never }[keyof TaskForm];
@@ -146,30 +147,39 @@ function AddTask({ opts, done }: { opts: { when?: 'anchored' | 'floating'; start
     );
   };
 
+  const hasMilestones = (f.milestones?.length ?? 0) > 0;
+  const studentEstimate = f.when === 'floating' && f.type === 'assignment' && !hasMilestones
+    ? getStudentEstimate(f, s.completed, s.now)
+    : null;
+
   const estimateBox = () => {
-    const list = f.milestones || [];
-    const hasMs = list.length > 0;
-    if (hasMs || hasInstructions(f)) {
-      const open = normalizeMilestones(list).filter((m) => !m.done).reduce((n, m) => n + m.estMin, 0);
-      return (
-        <div className="stack-sm">
-          <div className="prediction">
-            <div className="eyebrow">Inflow prediction</div>
-            <div className="big">{U.fmtDur(hasMs ? open : llmEstimate(f))}</div>
-            <div className="muted">{hasMs ? 'Remaining, from your milestones. Placeholder: there is no trained model yet.' : 'From your instructions, without milestones. Placeholder: no real LLM reads them yet.'}</div>
-          </div>
-          <Field label="Override the estimate (minutes, optional)"><input type="number" min={5} step={5} placeholder="Same as prediction" id="ov-min" {...bind('override')} /></Field>
-          {!hasMs ? <p className="hint">Milestones are optional. Generate them to report progress step by step; skip them to report progress with a slider.</p> : null}
-        </div>
-      );
-    }
+    const estimate = studentEstimate && 'minutes' in studentEstimate ? studentEstimate : null;
+    const personalized = !!estimate && estimate.historyCount >= MIN_DURATION_HISTORY;
+    const fallback = !studentEstimate && hasInstructions(f);
+    const open = normalizeMilestones(f.milestones || []).filter((m) => !m.done).reduce((n, m) => n + m.estMin, 0);
+    const minutes = hasMilestones ? open : estimate?.minutes ?? (fallback ? llmEstimate(f) : 0);
     return (
       <div className="stack-sm">
-        <div className="grid-2">
-          <Field label="Hours"><input type="number" min={0} max={99} {...bind('durH')} /></Field>
-          <Field label="Minutes"><input type="number" min={0} max={59} step={5} {...bind('durM')} /></Field>
-        </div>
-        <p className="hint">Without instructions or milestones, enter how long you expect this to take.</p>
+        {!hasMilestones && (
+          <div role="group" aria-label="Your estimate" className="stack-sm">
+            <div>Your estimate</div>
+            <div className="grid-2">
+              <Field label="Hours"><input type="number" min={0} max={99} {...bind('durH')} /></Field>
+              <Field label="Minutes"><input type="number" min={0} max={59} {...bind('durM')} /></Field>
+            </div>
+            <p className="hint">{hasInstructions(f) ? 'Optional. Estimate the active time you expect to spend on the whole assignment.' : 'Estimate the active time you expect to spend on the whole assignment.'}</p>
+          </div>
+        )}
+        {(hasMilestones || fallback || personalized) && (
+          <>
+            <div className="prediction" aria-live="polite">
+              <div className="eyebrow">{personalized ? 'Suggested duration' : 'Inflow prediction'}</div>
+              <div className="big">{U.fmtDur(minutes)}</div>
+              <div className="muted">{hasMilestones ? 'Remaining, from your milestones.' : personalized ? 'Based on your completed assignments in this course.' : 'From your instructions, without milestones. Placeholder: no real LLM reads them yet.'}</div>
+            </div>
+            <Field label="Override the estimate (minutes, optional)"><input type="number" min={5} step={5} placeholder="Same as prediction" id="ov-min" {...bind('override')} /></Field>
+          </>
+        )}
       </div>
     );
   };
@@ -232,7 +242,7 @@ function AddTask({ opts, done }: { opts: { when?: 'anchored' | 'floating'; start
   );
 
   const submit = () => {
-    const c = collect(f, f.milestones ? normalizeMilestones(f.milestones) : []);
+    const c = collect(f, f.milestones ? normalizeMilestones(f.milestones) : [], studentEstimate);
     if ('error' in c) { setErr(c.error); setRefusals((n) => n + 1); return; }
     done({ c, f });
   };
@@ -297,12 +307,20 @@ export async function addTask(opts: { when?: 'anchored' | 'floating'; start?: nu
     const out: string[] = [];
     if (c.kind === 'assignment') {
       E.repeatShifts(c.rule, c.sa).forEach((shift, k) => {
+        const estimate = c.studentEstimate;
         const t = baseTask(s, {
           startAfter: c.sa + shift, completeBy: c.cb ? c.cb + shift : null, seriesId,
-          needMin: k === 0 ? c.need : c.total, predictedMin: k === 0 ? c.need : c.total,
+          needMin: k === 0 ? c.need : c.total, predictedMin: estimate?.minutes ?? (k === 0 ? c.need : c.total),
           milestones: c.msList.map((x) => ({ id: U.uid('m'), title: x.title.trim(), estMin: x.estMin, done: k === 0 ? x.done : false })),
           instructions: { kind: f.instrKind, text: f.instrKind === 'text' ? f.instrText : '', file: f.instrFile, link: f.instrLink },
         });
+        if (estimate && t.prediction) {
+          t.originalEstimateMin = estimate.originalEstimateMin;
+          t.prediction.model = c.source === 'personal-history' ? 'personal-median-v1' : 'student-estimate';
+          t.prediction.minutes = estimate.minutes;
+          t.prediction.features.originalEstimateMin = estimate.originalEstimateMin;
+          t.prediction.features.historyCount = estimate.historyCount;
+        }
         s.tasks.push(t); out.push(t.id);
       });
     } else if (c.rule.freq === 'none') {

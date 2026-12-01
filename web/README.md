@@ -1,29 +1,37 @@
 # Inflow web app (first-draft prototype)
 
-Status: **Proposed.** A first draft of the web app, built on branch `hxu/ui-first-pass`
-to make the flows in [plan/uiux/user-flows.md](../plan/uiux/user-flows.md) (the source of
-truth for when work gets scheduled) work end to end. It is meant to be built on, not thrown
-away. It uses React, TypeScript, and Vite; that choice is proposed in
-[decision 0001](../docs/decisions/0001-frontend-react-typescript.md) and is settled when the
-team accepts the pull request. The supporting UI rules, and how the app is built, are in
-[DESIGN.md](DESIGN.md).
+Inflow is the browser app for adding assignments, planning work sessions, and
+reporting progress. It uses React, TypeScript, and Vite. The app stores state in the
+current browser and uses a demo clock to let you try session feedback immediately.
 
-By default there is no backend: data lives in the browser, and a demo clock stands in for
-real time. Saving to a backend is proposed and optional; see
+Saving to a backend is proposed and optional, and off by default; see
 [Save to the backend](#save-to-the-backend-optional-proposed).
+
+## How the app is organized
+
+| Location | What it does |
+|---|---|
+| [`src/App.tsx`](src/App.tsx) and [`src/views/`](src/views/) | App navigation and screens, including Tasks, Weekly Plan, and Settings. |
+| [`src/flows/`](src/flows/) | Connects Add Task, schedule changes, and session feedback to the app's rules. |
+| [`src/domain/`](src/domain/README.md) | Holds the duration estimator, scheduling engine, and shared data types. |
+| [`src/state/`](src/state/) | Saves browser state, provides demo data, and (when switched on) saves to the backend. |
+| [`src/components/`](src/components/) and [`src/ui/`](src/ui/) | Shared editors, controls, and dialogs. |
+
+See [DESIGN.md](DESIGN.md) for the data model and UI rules.
 
 ## Run it
 
-Needs Node 22.22 or newer (the test tools need it; see `engines` in `package.json`).
+Use Node.js 24.22.3, the version used for verification. See `engines` in
+[package.json](package.json) for the supported versions. From the repository root:
 
 ```bash
 cd web
-npm install        # once
-npm run dev        # then open the address it prints (http://localhost:5173)
+npm ci
+npm run dev
 ```
 
-State is saved in the browser's localStorage; **Reset** in the sidebar restores the sample
-data.
+Open the address printed by Vite, usually `http://localhost:5173`. State is saved
+in this browser. **Reset** in the sidebar replaces it with the demo data.
 
 ## Save to the backend (optional, proposed)
 
@@ -63,7 +71,7 @@ tests, and a production build. Inside `web/`:
 
 ```bash
 npm test                                   # all tests (Vitest)
-npx vitest run src/domain                  # the scheduling engine only
+npx vitest run src/domain                  # estimator and scheduling engine tests
 npx vitest run src/flows/validation        # every step of both flowcharts, through the UI
 npm run lint
 npm run typecheck
@@ -73,13 +81,27 @@ npm run build                              # production files in web/dist
 The flowchart tests are mapped node by node to the charts in
 [plan/uiux/flow-validation.md](../plan/uiux/flow-validation.md).
 
-## What is real and what is a placeholder
+## Prototype behavior
 
-The scheduling engine, both flows, and the feedback loop are real and tested. The LLM,
-duration predictions, backend, accounts, and clock are not. The full list, with where each
-lives in the code, is in [DESIGN.md section 10](DESIGN.md#10-placeholders-and-prototype-limits);
-the rules they stand in for are marked in the rule reference of
-[user-flows.md](../plan/uiux/user-flows.md#rule-reference).
+The scheduling engine and feedback flows run in the browser. Personal estimates use
+confirmed assignment totals stored in that browser. The instruction-based estimate
+and assistant features use templates. The app uses a demo clock and local storage.
+See [the prototype limits](DESIGN.md#10-placeholders-and-prototype-limits).
+
+### Try personal duration estimates
+
+1. In a course with no personal history, add a class assignment without milestones.
+   Enter **1 hour and 20 minutes** as your estimate.
+2. In **Tasks**, click **Log progress** for the assignment. Enter **120 minutes**, set
+   progress to **100%**, then choose **Confirm and finish** with **120** as the total.
+   Repeat with a second assignment in the same course.
+3. Create a third assignment in that course and enter the same **80-minute** guess.
+   The app suggests **95 minutes**. Enter a **75-minute** override before saving to
+   use that duration as the scheduling target. Task Details shows both numbers.
+
+Only completions with an original guess and confirmed total count toward
+personalization. Demo data does not count. The history stays in the current
+browser across reloads. [Estimator implementation and tests](../plan/specs/duration-estimation.md)
 
 ## Try the flows
 
@@ -111,9 +133,8 @@ gym routine and a dentist appointment (anchored events), laundry (weekly on Sat 
 
 **Flow 2: after a session** (Prototype controls in the sidebar)
 
-1. **End next session** ends the next session that gets a prompt and opens the pop-up
-   (in real use it appears the next time the student opens the app, plus a browser
-   notification if enabled in Settings).
+1. **End next session** advances the demo clock to the next session that needs
+   feedback and opens its dialog.
 2. Assignment: enter the minutes spent; **0** greys the session out and reschedules it.
    Otherwise, check which milestones are done (or, without milestones, set the slider).
    Finish none to see the "smaller milestones" pop-up. Finish the last one to see "Is the

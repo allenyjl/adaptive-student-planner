@@ -450,3 +450,13 @@ test('a time-of-day window and allowed days constrain placement; earliest time i
   E.reconcile(s, late);
   assert.ok(sessionsOf(s, late)[0].start >= U.atClock(day(1), '15:37'));
 });
+
+test('completion stores the original guess and confirmed total once, separately from logged minutes', () => {
+  const s = mkState();
+  const t = mkTask(s, { needMin: 95, originalEstimateMin: 80 });
+  t.loggedMin = 100;
+  E.completeTask(s, t, 120);
+  E.completeTask(s, t, 150);
+  assert.deepEqual(s.completed.map((r) => [r.originalEstimateMin, r.predictedMin, r.actualMin, r.confirmedActualMin]),
+    [[80, 95, 100, 120]]);
+});

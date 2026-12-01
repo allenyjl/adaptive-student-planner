@@ -86,6 +86,7 @@ export interface Task {
   needMin: number;
   totalMin: number;
   predictedMin: number;
+  originalEstimateMin?: number;
   loggedMin: number;
   pace: number;
   progressPct?: number;
@@ -135,6 +136,8 @@ export interface CompletedRecord {
   type: TaskType;
   predictedMin: number;
   actualMin: number;
+  originalEstimateMin?: number;
+  confirmedActualMin?: number;
   at: number;
   sample: boolean;
 }

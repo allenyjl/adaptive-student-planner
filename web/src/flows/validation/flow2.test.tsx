@@ -346,3 +346,121 @@ describe('Flow 2 rules around the chart', () => {
     expect(S().now).toBe(at(1, '14:01'));
   });
 });
+
+describe('Confirmed assignment time for future estimates', () => {
+  async function addAssignment(user: User, title: string) {
+    await user.click(screen.getByRole('button', { name: 'Add task' }));
+    const d = await inDialog('Add a task');
+    await user.type(d.getByLabelText('Task name'), title);
+    await user.type(d.getByLabelText('Course'), 'CS 220');
+    await user.type(d.getByLabelText('Hours'), '1');
+    await user.type(d.getByLabelText('Minutes'), '20');
+    return d;
+  }
+
+  test('learns from scheduled and off-calendar work after reloading saved state', async () => {
+    const { user } = renderApp(emptyState(), 'tasks');
+
+    let d = await addAssignment(user, 'First problem set');
+    await user.click(d.getByRole('button', { name: 'Add task' }));
+    await flush();
+    await endNextSession(user);
+    d = await inDialog('First problem set');
+    setValue(d.getByLabelText('Minutes spent'), '80');
+    setValue(d.getByLabelText('How much of the assignment is done'), '75');
+    await submit(user, d);
+    expect(S().completed).toHaveLength(0);
+
+    const first = S().tasks.find((task) => task.title === 'First problem set')!;
+    await user.click(screen.getByRole('button', { name: 'Log progress' }));
+    d = await inDialog(first.title);
+    setValue(d.getByLabelText('Minutes spent'), '25');
+    setValue(d.getByLabelText('How much of the assignment is done'), '100');
+    await submit(user, d);
+    d = await inDialog('Confirm total work time');
+    expect((d.getByLabelText('Total active minutes') as HTMLInputElement).value).toBe('105');
+    setValue(d.getByLabelText('Total active minutes'), '120');
+    await user.click(d.getByRole('button', { name: 'Confirm and finish' }));
+    await flush();
+    expect(S().completed[0]).toMatchObject({ originalEstimateMin: 80, actualMin: 105, confirmedActualMin: 120 });
+    await user.click(screen.getByRole('button', { name: 'Completed (1)' }));
+    const result = within(screen.getByRole('row', { name: /First problem set/ }));
+    expect(result.getByText(U.fmtDur(120))).toBeTruthy();
+    expect(result.getByText('+' + U.fmtDur(40))).toBeTruthy();
+
+    d = await addAssignment(user, 'Second problem set');
+    await user.click(d.getByRole('button', { name: 'Add task' }));
+    await flush();
+    await user.click(screen.getByRole('button', { name: 'Log progress' }));
+    d = await inDialog('Second problem set');
+    setValue(d.getByLabelText('Minutes spent'), '120');
+    setValue(d.getByLabelText('How much of the assignment is done'), '100');
+    await submit(user, d);
+    d = await inDialog('Confirm total work time');
+    await user.click(d.getByRole('button', { name: 'Confirm and finish' }));
+    await flush();
+
+    const beforeReload = S();
+    store.init();
+    expect(S()).not.toBe(beforeReload);
+    expect(S().completed.map((record) => record.confirmedActualMin)).toEqual([120, 120]);
+
+    d = await addAssignment(user, 'Third problem set');
+    expect(d.getByText(U.fmtDur(95))).toBeTruthy();
+    await user.click(d.getByRole('button', { name: 'Add task' }));
+    await flush();
+    expect(S().tasks.find((t) => t.title === 'Third problem set')).toMatchObject({
+      originalEstimateMin: 80, predictedMin: 95, totalMin: 95,
+    });
+    await user.click(screen.getByRole('button', { name: 'Show details for Third problem set' }));
+    expect(screen.getByText(/Based on your completed assignments in this course/)).toBeTruthy();
+  });
+
+  test.each(['Escape', 'Close'])('using %s on total confirmation exits the feedback queue', async (action) => {
+    const s = emptyState();
+    const first = mkTask(s, { title: 'First assignment', originalEstimateMin: 60 });
+    const second = mkTask(s, { title: 'Second assignment' });
+    const firstSession = mkBlock(s, { kind: 'session', taskId: first.id, start: at(0, '09:00'), end: at(0, '10:00') });
+    const secondSession = mkBlock(s, { kind: 'session', taskId: second.id, start: at(0, '10:00'), end: at(0, '11:00') });
+    const { user } = renderApp(s);
+    act(() => { store.advance(secondSession.end); });
+
+    await user.click(screen.getByRole('button', { name: /Session feedback/ }));
+    const d = await inDialog(first.title);
+    setValue(d.getByLabelText('How much of the assignment is done'), '100');
+    await submit(user, d);
+    const confirm = await inDialog('Confirm total work time');
+    if (action === 'Escape') await user.keyboard('{Escape}');
+    else await user.click(confirm.getByRole('button', { name: 'Close' }));
+    await flush();
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(S().pending.map((p) => p.blockId)).toEqual([firstSession.id, secondSession.id]);
+    expect(first).toMatchObject({ status: 'active', loggedMin: 0 });
+    expect(S().completed).toHaveLength(0);
+  });
+
+  test('canceling confirmation leaves the work untouched and finishing without it keeps the total unconfirmed', async () => {
+    const s = emptyState();
+    const t = mkTask(s, { title: 'Unconfirmed problem set', needMin: 80, originalEstimateMin: 80 });
+    const { user } = renderApp(s, 'tasks');
+    for (const finish of [false, true]) {
+      await user.click(screen.getByRole('button', { name: 'Log progress' }));
+      const d = await inDialog(t.title);
+      setValue(d.getByLabelText('Minutes spent'), '100');
+      setValue(d.getByLabelText('How much of the assignment is done'), '100');
+      await submit(user, d);
+      const confirm = await inDialog('Confirm total work time');
+      await user.click(confirm.getByRole('button', { name: finish ? 'Finish without confirming' : 'Cancel' }));
+      await flush();
+      if (!finish) {
+        expect(t.status).toBe('active');
+        expect(t.loggedMin).toBe(0);
+        expect(S().completed).toHaveLength(0);
+      }
+    }
+    expect(t.status).toBe('complete');
+    expect(S().completed[0]).toMatchObject({ originalEstimateMin: 80, actualMin: 100 });
+    expect(S().completed[0].confirmedActualMin).toBeUndefined();
+  });
+});

@@ -211,7 +211,7 @@ describe('Flow 1, floating task: [start → pick: No → todo → type]', () => 
     const d = await openAddTask(user);
     await user.type(d.getByLabelText('Task name'), 'Reading');
     await user.type(d.getByLabelText('Course'), 'ENGL 100');
-    expect(d.getByText('Without instructions or milestones, enter how long you expect this to take.')).toBeTruthy();
+    expect(d.getByText('Estimate the active time you expect to spend on the whole assignment.')).toBeTruthy();
     await user.type(d.getByLabelText('Hours'), '1');
     await user.type(d.getByLabelText('Minutes'), '30');
     await user.click(d.getByRole('button', { name: 'Add task' }));
@@ -398,5 +398,52 @@ describe('Flow 1, the fit check: [fit] and what happens when it fails', () => {
     await flush();
     expect(S().overrides).toEqual([]);
     expect(S().tasks[0].sched).toBe('unscheduled');
+  });
+});
+
+describe('Personal duration estimates in Add Task', () => {
+  test('keeps the original guess and schedules its rounded duration when there is no history', async () => {
+    const { user } = renderApp(emptyState());
+    const d = await openAddTask(user);
+    await user.type(d.getByLabelText('Task name'), 'First assignment');
+    await user.type(d.getByLabelText('Course'), 'CS 220');
+    await user.type(d.getByLabelText('Hours'), '1');
+    await user.type(d.getByLabelText('Minutes'), '23');
+    await user.click(d.getByRole('button', { name: 'Add task' }));
+    await flush();
+    const t = S().tasks.find((task) => task.title === 'First assignment')!;
+    expect(t).toMatchObject({ originalEstimateMin: 83, predictedMin: 85, totalMin: 85 });
+    expect(sessionsOf(S(), t.id).reduce((sum, block) => sum + E.len(block), 0)).toBe(85);
+  });
+
+  test('shows the personalized suggestion for an assignment with instructions and honors an override', async () => {
+    const s = emptyState();
+    for (const id of ['previous-1', 'previous-2']) {
+      s.completed.push({
+        taskId: id, title: id, course: 'cs 220', type: 'assignment', predictedMin: 80,
+        originalEstimateMin: 80, actualMin: 120, confirmedActualMin: 120, at: s.now, sample: false,
+      });
+    }
+    const { user } = renderApp(s, 'tasks');
+    const d = await openAddTask(user);
+    await user.type(d.getByLabelText('Task name'), 'Next assignment');
+    await user.type(d.getByLabelText('Course'), 'CS 220');
+    await user.type(d.getByLabelText('Assignment instructions'), 'Problems 1–4');
+    await user.type(d.getByLabelText('Hours'), '1');
+    await user.type(d.getByLabelText('Minutes'), '20');
+    expect(d.getByText('Based on your completed assignments in this course.')).toBeTruthy();
+    expect(d.getByText(U.fmtDur(95))).toBeTruthy();
+    await user.type(d.getByLabelText(/Override the estimate/), '75');
+    await user.click(d.getByRole('button', { name: 'Add task' }));
+    await flush();
+    const t = S().tasks.find((task) => task.title === 'Next assignment')!;
+    expect(t).toMatchObject({
+      originalEstimateMin: 80, predictedMin: 95, totalMin: 75,
+      prediction: { minutes: 95, source: 'personal-history', features: { originalEstimateMin: 80, historyCount: 2 } },
+    });
+    expect(sessionsOf(S(), t.id).reduce((sum, block) => sum + E.len(block), 0)).toBe(75);
+    await user.click(screen.getByRole('button', { name: 'Show details for Next assignment' }));
+    expect(screen.getByText('Initial suggestion ' + U.fmtDur(95) + '. Based on your completed assignments in this course.')).toBeTruthy();
+    expect(screen.getByText(new RegExp('Plan target ' + U.fmtDur(75)))).toBeTruthy();
   });
 });
