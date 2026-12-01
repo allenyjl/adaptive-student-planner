@@ -15,10 +15,11 @@
    When a save comes back with a different storeId, or the server refuses a save, this
    file asks the server what it holds now and sends whatever is missing.
 
-   Off unless VITE_SYNC=on (see main.tsx). Only tasks, calendar blocks, and preferences
-   are stored on the server so far; the rest of the state stays in this browser. */
+   Off unless VITE_SYNC=on (see main.tsx). Tasks, calendar blocks, finished-assignment
+   records, and preferences are stored on the server so far; the rest of the state stays
+   in this browser. */
 import { useSyncExternalStore } from 'react';
-import type { Block, Prefs, State, Task } from '../domain/types';
+import type { Prefs, State } from '../domain/types';
 import { ApiError, createApi, type Api, type ChangeSet, type ServerData } from './api';
 import { store } from './store';
 
@@ -43,30 +44,35 @@ export function canon(value: unknown): string {
 export interface Mirror {
   tasks: Map<string, string>; // id -> the task as text
   blocks: Map<string, string>; // id -> the block as text
+  completed: Map<string, string>; // task id -> the finished-assignment record as text
   prefs: string | null;
 }
 
-type Synced = Pick<State, 'tasks' | 'blocks'> & { prefs: Prefs | null };
+type Synced = Pick<State, 'tasks' | 'blocks' | 'completed'> & { prefs: Prefs | null };
 
 export const mirrorOf = (d: Synced): Mirror => ({
   tasks: new Map(d.tasks.map((t) => [t.id, canon(t)])),
   blocks: new Map(d.blocks.map((b) => [b.id, canon(b)])),
+  completed: new Map(d.completed.map((c) => [c.taskId, canon(c)])),
   prefs: d.prefs ? canon(d.prefs) : null,
 });
 
 // What has to be sent so the server matches `state`, or null when it already does.
 export function diff(mirror: Mirror, state: Synced): ChangeSet | null {
   const now = mirrorOf(state);
+  // The items whose text differs from the server's, and the ids the server has that are gone.
   // Copies, because the app changes its objects in place while a request is on its way.
-  const changed = <T extends { id: string }>(items: T[], before: Map<string, string>, after: Map<string, string>) =>
-    items.filter((x) => before.get(x.id) !== after.get(x.id)).map((x) => structuredClone(x));
-  const gone = (before: Map<string, string>, after: Map<string, string>) => [...before.keys()].filter((id) => !after.has(id));
+  const part = <T>(items: T[], key: (x: T) => string, before: Map<string, string>, after: Map<string, string>) => ({
+    save: items.filter((x) => before.get(key(x)) !== after.get(key(x))).map((x) => structuredClone(x)),
+    delete: [...before.keys()].filter((id) => !after.has(id)),
+  });
   const changes: ChangeSet = {
-    tasks: { save: changed<Task>(state.tasks, mirror.tasks, now.tasks), delete: gone(mirror.tasks, now.tasks) },
-    blocks: { save: changed<Block>(state.blocks, mirror.blocks, now.blocks), delete: gone(mirror.blocks, now.blocks) },
+    tasks: part(state.tasks, (t) => t.id, mirror.tasks, now.tasks),
+    blocks: part(state.blocks, (b) => b.id, mirror.blocks, now.blocks),
+    completed: part(state.completed, (c) => c.taskId, mirror.completed, now.completed),
   };
   if (state.prefs && now.prefs !== mirror.prefs) changes.prefs = structuredClone(state.prefs);
-  const empty = !changes.tasks.save.length && !changes.tasks.delete.length && !changes.blocks.save.length && !changes.blocks.delete.length && !changes.prefs;
+  const empty = !changes.prefs && [changes.tasks, changes.blocks, changes.completed].every((p) => !p.save.length && !p.delete.length);
   return empty ? null : changes;
 }
 
@@ -168,7 +174,9 @@ export function createSync(api: Api, host: SyncHost, opts: SyncOptions = {}) {
   }
 
   // Ask the server what it holds now and send whatever it is missing. This browser's
-  // copy is kept: mid-session it is the one the student is looking at.
+  // copy is kept: mid-session it is the one the student is looking at. The server ends up
+  // with the same items, though not always in the same order as here. The app sorts
+  // tasks and blocks itself wherever it shows them.
   async function relearn(): Promise<void> {
     if (stopped) return;
     relearning = true;
@@ -196,7 +204,7 @@ export function createSync(api: Api, host: SyncHost, opts: SyncOptions = {}) {
     failures = 0;
     storeId = data.storeId;
     mirror = mirrorOf(data);
-    const serverEmpty = !data.tasks.length && !data.blocks.length && !data.prefs;
+    const serverEmpty = !data.tasks.length && !data.blocks.length && !data.completed.length && !data.prefs;
     /* Which copy wins:
        - The server is empty (first use, or it restarted and lost its memory): this
          browser's copy is uploaded.
@@ -207,6 +215,7 @@ export function createSync(api: Api, host: SyncHost, opts: SyncOptions = {}) {
       host.apply((s) => {
         s.tasks = data.tasks;
         s.blocks = data.blocks;
+        s.completed = data.completed;
         if (data.prefs) s.prefs = data.prefs;
         // Feedback requests for sessions that no longer exist are dropped.
         s.pending = s.pending.filter((p) => s.blocks.some((b) => b.id === p.blockId));

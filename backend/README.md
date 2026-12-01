@@ -19,10 +19,13 @@ switched on; see [web/README.md](../web/README.md#save-to-the-backend-optional-p
 | `DELETE /blocks/{id}` | Deletes one calendar block |
 | `GET /prefs` | The student's saved preferences; 404 until some are saved |
 | `PUT /prefs` | Saves the preferences, replacing any saved before (the `Prefs` shape) |
+| `GET /completed` | Lists finished-assignment records (predicted against actual time), oldest first |
+| `PUT /completed/{taskId}` | Saves the record for one finished assignment; saving again replaces it |
+| `DELETE /completed/{taskId}` | Deletes one record. Deleting a task does not delete its record |
 | `GET /sync` | Everything the server holds, in one answer, with a `storeId` that changes when the data is lost |
-| `POST /sync` | Applies many changes together (tasks, blocks, preferences): all of them, or none. Safe to retry |
+| `POST /sync` | Applies many changes together (tasks, blocks, finished-assignment records, preferences): all of them, or none. Safe to retry |
 
-Tasks, blocks, and preferences are kept in memory for now: they are lost when the server
+Tasks, blocks, finished-assignment records, and preferences are kept in memory for now: they are lost when the server
 restarts, and every caller sees the same ones. The web app's scheduling engine still decides where
 sessions go; the server stores what it decided.
 

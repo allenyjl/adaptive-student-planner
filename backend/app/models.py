@@ -20,7 +20,8 @@ Contents, in order:
   6. Block                one entry on the calendar
   7. Feedback and history Pending, CompletedRecord
   8. Settings             Notifications
-  9. Saving many changes  TaskChanges, BlockChanges, ChangeSet, SyncResult, Snapshot
+  9. Saving many changes  TaskChanges, BlockChanges, CompletedChanges, ChangeSet,
+                          SyncResult, Snapshot
 """
 
 from typing import Annotated, Any, Literal
@@ -243,6 +244,7 @@ class Task(ApiModel):
     need_min: Minutes  # time still needed
     total_min: Minutes  # time for the whole task, including what is already done
     predicted_min: Minutes  # the estimate, kept for comparing with the actual time
+    original_estimate_min: Minutes | None = None  # the student's own first guess, if they gave one
     logged_min: Minutes  # time the student has reported working on it
     pace: Annotated[float, Field(gt=0)]  # 1.0 is on estimate; above 1.0 is slower
     progress_pct: Annotated[float, Field(ge=0, le=100)] | None = None  # when no milestones
@@ -333,6 +335,9 @@ class CompletedRecord(ApiModel):
     This is a training example: the data the planner learns from. Only finished tasks get
     one. Time logged on a task that was never finished is a lower bound, not an actual
     duration, and must not be stored here (AGENTS.md).
+
+    A record outlives its task: deleting the task from the to-do list does not delete what
+    was learned from it.
     """
 
     task_id: str
@@ -340,9 +345,16 @@ class CompletedRecord(ApiModel):
     course: str
     type: TaskType
     predicted_min: Minutes  # what was estimated
-    actual_min: Minutes  # what it really took
+    actual_min: Minutes  # the time logged across the task's sessions
+    original_estimate_min: Minutes | None = None  # the student's own first guess, if any
+    confirmed_actual_min: Minutes | None = None  # the total the student confirmed on finishing
     at: TimestampMs  # when it was finished
     sample: bool  # True for demo data, which is excluded from any accuracy number
+
+    @property
+    def id(self) -> str:
+        """A task is finished once, so its record is identified by the task's id."""
+        return self.task_id
 
 
 # =============================================================================
@@ -382,6 +394,13 @@ class BlockChanges(ApiModel):
     delete: list[str] = []  # ids of blocks to delete
 
 
+class CompletedChanges(ApiModel):
+    """CompletedChanges: the finished-assignment records to save and to delete."""
+
+    save: list[CompletedRecord] = []  # new records, and changed records in full
+    delete: list[str] = []  # task ids of the records to delete
+
+
 class ChangeSet(ApiModel):
     """ChangeSet: everything one action in the web app changed.
 
@@ -390,6 +409,7 @@ class ChangeSet(ApiModel):
 
     tasks: TaskChanges = TaskChanges()
     blocks: BlockChanges = BlockChanges()
+    completed: CompletedChanges = CompletedChanges()
     prefs: Prefs | None = None  # the full preferences, if they changed
 
 
@@ -400,6 +420,8 @@ class SyncResult(ApiModel):
     tasks_deleted: int
     blocks_saved: int
     blocks_deleted: int  # includes blocks removed because their task was deleted
+    completed_saved: int
+    completed_deleted: int
     prefs_saved: bool
     store_id: str  # which copy of the data this was saved to; see Snapshot
 
@@ -416,4 +438,5 @@ class Snapshot(ApiModel):
     store_id: str
     tasks: list[Task]
     blocks: list[Block]
+    completed: list[CompletedRecord]
     prefs: Prefs | None  # None until preferences are saved for the first time

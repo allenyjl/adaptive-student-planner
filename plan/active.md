@@ -108,22 +108,24 @@ Status: Proposed by Sheila Bukenya, built with AI assistance. Not reviewed or ad
 team. The backend stack is still an open decision ([question 4](questions.md)); this branch
 is a candidate to review, and no decision record has been written for it yet.
 
-**What exists (as of 2026-11-19).** Committed: the FastAPI skeleton and the Pydantic models
-(`b33065d`). **Uncommitted** in the working tree: every endpoint and the web app's
-connection to them.
+**What exists (as of 2026-12-01).** Committed and pushed: the FastAPI skeleton and models
+(`b33065d`), then the endpoints and the web app's connection to them (`117238d`).
+**Uncommitted** in the working tree: storage for finished-assignment records, and the new
+fields from the duration-estimation branch (see below).
 
 - [backend/](../backend/README.md): FastAPI, with models mirroring `web/src/domain/types.ts`.
-  Endpoints for tasks, calendar blocks, and preferences, plus `GET /sync` (read everything)
-  and `POST /sync` (save many changes, all or none, safe to retry). Data is kept in memory:
-  no database, no accounts.
+  Endpoints for tasks, calendar blocks, preferences, and finished-assignment records
+  (`/completed`), plus `GET /sync` (read everything) and `POST /sync` (save many changes, all
+  or none, safe to retry). Data is kept in memory: no database, no accounts. Deleting a task
+  keeps its finished-assignment record.
 - `web/`: new `src/state/api.ts`, `src/state/sync.ts`, `src/components/SyncStatus.tsx`, and
   `.env.example`; small edits to `src/main.tsx`, `src/App.tsx`, `src/styles.css`, and
   `vite.config.ts`. Saving to the backend is off unless `VITE_SYNC=on`; with it off the app
   behaves as before. `src/state/store.ts` and the scheduling engine are unchanged. How to run
   it is in [web/README.md](../web/README.md#save-to-the-backend-optional-proposed).
 
-**How to verify.** `./scripts/check.sh` runs both halves: 100 web tests and 90 backend tests,
-all passing on 2026-11-19. Needs `uv` for the backend. The sync code was also run against a
+**How to verify.** `./scripts/check.sh` runs both halves: 107 web tests and 116 backend tests,
+all passing on 2026-12-01. Needs `uv` for the backend. The sync code was also run against a
 live backend, including restarts, with a throwaway script that is not in the repo. Nobody has
 clicked through it in a browser yet.
 
@@ -133,8 +135,17 @@ clicked through it in a browser yet.
 - Team decisions this depends on: the backend stack and database (question 4), and whether
   the server or the web app owns the default preferences (question 8; today the web app does,
   and `GET /prefs` answers 404 until some are saved).
-- Not built: a database, accounts and per-student ownership, and server storage for
-  finished-assignment records (`completed`, the data the adaptive part learns from), pending
+- **Merging with `feat/duration-estimation` (Allen, pushed 2026-11-21).** That branch is
+  built from `main` without this one. It adds `originalEstimateMin` to tasks and
+  `originalEstimateMin` and `confirmedActualMin` to finished-assignment records; the backend
+  models here already accept all three, checked against the data that branch's own tests
+  produce. Both branches edit `web/src/flows/addTask.tsx`, `web/README.md`, and this file, so
+  the second to merge has conflicts to resolve. Its estimates read finished-assignment
+  records, which this branch now saves to the server.
+- A teammate is working on the database. It replaces `backend/app/store.py`; the endpoints
+  only call that file's methods. Milestones live inside each task, so they need no routes or
+  store of their own; whether they become a JSON column or a table is the database's choice.
+- Not built: a database, accounts and per-student ownership, and server storage for pending
   feedback, temporary relaxations, and notification settings.
 - Clock times ("09:00") are in the student's timezone, which is not stored anywhere yet.
 - The root README still says there is no backend. Allen owns it; update it with the PR.

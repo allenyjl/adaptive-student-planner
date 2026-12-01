@@ -3,9 +3,9 @@
    Requests go to /api/..., which the dev server forwards to the FastAPI server
    (see vite.config.ts). Everything is typed, so a change to the data model that
    the backend would refuse shows up here as a type error first. */
-import type { Block, Prefs, Task } from '../domain/types';
+import type { Block, CompletedRecord, Prefs, Task } from '../domain/types';
 
-// What the server holds: the three kinds of data it stores so far.
+// What the server holds: the kinds of data it stores so far.
 export interface ServerData {
   /* Identifies the server's copy of the data. While the server keeps data in memory, this
      changes whenever it restarts, because a restart loses the data. A different id from
@@ -13,6 +13,7 @@ export interface ServerData {
   storeId: string;
   tasks: Task[];
   blocks: Block[];
+  completed: CompletedRecord[]; // finished assignments: what the planner learns from
   prefs: Prefs | null; // null until preferences are saved for the first time
 }
 
@@ -21,6 +22,7 @@ export interface ServerData {
 export interface ChangeSet {
   tasks: { save: Task[]; delete: string[] };
   blocks: { save: Block[]; delete: string[] };
+  completed: { save: CompletedRecord[]; delete: string[] }; // identified by task id
   prefs?: Prefs;
 }
 

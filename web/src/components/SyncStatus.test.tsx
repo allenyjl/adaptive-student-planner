@@ -17,7 +17,7 @@ async function connected() {
   const requests: ChangeSet[] = [];
   const state = { failing: false };
   const api: Api = {
-    loadAll: async () => ({ storeId: 'store-1', tasks: [], blocks: [], prefs: null }),
+    loadAll: async () => ({ storeId: 'store-1', tasks: [], blocks: [], completed: [], prefs: null }),
     sync: async (c) => { requests.push(c); if (state.failing) throw new ApiError(0, 'Could not reach the server'); return { storeId: 'store-1' }; },
   };
   await act(async () => { await startSync(api); });

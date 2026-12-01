@@ -1,7 +1,7 @@
 /* Tests for saving to the backend, using a pretend server that follows the real one's
    rules (save replaces by id, deleting a task deletes its blocks). No network is used. */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { Block, State, Task } from '../domain/types';
+import type { CompletedRecord, State } from '../domain/types';
 import { NOW, emptyState, mkBlock, mkTask } from '../test/helpers';
 import { ApiError, type Api, type ChangeSet, type ServerData } from './api';
 import { canon, createSync, diff, mirrorOf, type SyncHost } from './sync';
@@ -24,7 +24,7 @@ function sampleState(): State {
 // A pretend server. `fail` makes the next saves fail with the given errors; `failLoad`
 // does the same for reading what the server holds.
 function fakeServer(initial: Partial<ServerData> = {}) {
-  const data: ServerData = { storeId: 'store-1', tasks: [], blocks: [], prefs: null, ...structuredClone(initial) };
+  const data: ServerData = { storeId: 'store-1', tasks: [], blocks: [], completed: [], prefs: null, ...structuredClone(initial) };
   const requests: ChangeSet[] = [];
   const failures: Error[] = [];
   const loadFailures: Error[] = [];
@@ -39,11 +39,14 @@ function fakeServer(initial: Partial<ServerData> = {}) {
       requests.push(structuredClone(changes));
       if (hold) await new Promise<void>((r) => waiting.push(r));
       if (failures.length) throw failures.shift();
-      const put = <T extends { id: string }>(list: T[], item: T) => { const i = list.findIndex((x) => x.id === item.id); if (i >= 0) list[i] = item; else list.push(item); };
+      const put = <T>(list: T[], item: T, key: (x: T) => string) => { const i = list.findIndex((x) => key(x) === key(item)); if (i >= 0) list[i] = item; else list.push(item); };
       data.blocks = data.blocks.filter((b) => !changes.blocks.delete.includes(b.id) && !(b.taskId && changes.tasks.delete.includes(b.taskId)));
       data.tasks = data.tasks.filter((t) => !changes.tasks.delete.includes(t.id));
-      changes.tasks.save.forEach((t) => put<Task>(data.tasks, t));
-      changes.blocks.save.forEach((b) => put<Block>(data.blocks, b));
+      changes.tasks.save.forEach((t) => put(data.tasks, t, (x) => x.id));
+      changes.blocks.save.forEach((b) => put(data.blocks, b, (x) => x.id));
+      // Records are kept when their task is deleted; they go only when named.
+      data.completed = data.completed.filter((c) => !changes.completed.delete.includes(c.taskId));
+      changes.completed.save.forEach((c) => put(data.completed, c, (x) => x.taskId));
       if (changes.prefs) data.prefs = changes.prefs;
       return { storeId: data.storeId };
     },
@@ -51,7 +54,7 @@ function fakeServer(initial: Partial<ServerData> = {}) {
   return {
     api, data, requests,
     // What a restart does while data is kept in memory: everything is lost, and the id changes.
-    restart: () => { data.tasks = []; data.blocks = []; data.prefs = null; data.storeId += '+'; },
+    restart: () => { data.tasks = []; data.blocks = []; data.completed = []; data.prefs = null; data.storeId += '+'; },
     // The real server refuses a session whose task it does not have.
     refuseOrphans: () => {
       const real = api.sync;
@@ -85,6 +88,16 @@ const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(
 const same = (server: ServerData, s: State) => {
   expect(server.tasks).toEqual(s.tasks);
   expect(server.blocks).toEqual(s.blocks);
+  expect(server.completed).toEqual(s.completed);
+  expect(server.prefs).toEqual(s.prefs);
+};
+// The same items, in any order. After a server loses its data, the edit that revealed the
+// loss lands first and the rest follow, so the server's order can differ from the app's.
+const sameItems = (server: ServerData, s: State) => {
+  const byId = <T,>(list: T[], key: (x: T) => string) => [...list].sort((a, b) => key(a).localeCompare(key(b)));
+  expect(byId(server.tasks, (t) => t.id)).toEqual(byId(s.tasks, (t) => t.id));
+  expect(byId(server.blocks, (b) => b.id)).toEqual(byId(s.blocks, (b) => b.id));
+  expect(byId(server.completed, (c) => c.taskId)).toEqual(byId(s.completed, (c) => c.taskId));
   expect(server.prefs).toEqual(s.prefs);
 };
 const unreachable = () => new ApiError(0, 'Could not reach the server');
@@ -95,7 +108,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 /* ---------- comparing ---------- */
 
-const NOTHING = mirrorOf({ tasks: [], blocks: [], prefs: null });
+const NOTHING = mirrorOf({ tasks: [], blocks: [], completed: [], prefs: null });
 
 describe('diff: what has to be sent', () => {
   test('nothing, when the server already matches', () => {
@@ -131,7 +144,7 @@ describe('diff: what has to be sent', () => {
     const s = sampleState();
     const before = mirrorOf(s);
     s.prefs.energy = 'evening';
-    expect(diff(before, s)).toEqual({ tasks: { save: [], delete: [] }, blocks: { save: [], delete: [] }, prefs: s.prefs });
+    expect(diff(before, s)).toEqual({ tasks: { save: [], delete: [] }, blocks: { save: [], delete: [] }, completed: { save: [], delete: [] }, prefs: s.prefs });
   });
 
   test('copies, so later changes in the app do not alter a request already made', () => {
@@ -411,5 +424,90 @@ describe('when checking what the server holds fails', () => {
     await settle();
     expect(sync.view().status).toBe('saved');
     same(server.data, s);
+  });
+});
+
+/* ---------- finished assignments ---------- */
+
+describe('finished-assignment records (what the planner learns from)', () => {
+  const recordFor = (s: State, i: number): CompletedRecord => ({
+    taskId: s.tasks[i].id, title: s.tasks[i].title, course: s.tasks[i].course, type: 'assignment',
+    predictedMin: 120, actualMin: 150, at: NOW, sample: false,
+  });
+
+  async function started() {
+    const s = sampleState();
+    const server = fakeServer();
+    const host = fakeHost(s);
+    const sync = createSync(server.api, host);
+    await sync.start();
+    await settle();
+    server.requests.length = 0;
+    return { s, server, host, sync };
+  }
+
+  test('finishing an assignment sends its record with the task, in one request', async () => {
+    const { s, server, host } = await started();
+    host.change((st) => { st.tasks[0].status = 'complete'; st.tasks[0].needMin = 0; st.completed.push(recordFor(st, 0)); });
+    await settle();
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0].tasks.save.map((t) => t.id)).toEqual([s.tasks[0].id]);
+    expect(server.requests[0].completed.save).toEqual(s.completed);
+    same(server.data, s);
+  });
+
+  test('deleting a finished task keeps its record on the server', async () => {
+    const { s, server, host } = await started();
+    host.change((st) => { st.completed.push(recordFor(st, 0)); });
+    await settle();
+    const gone = s.tasks[0].id;
+    host.change((st) => { st.tasks = st.tasks.filter((t) => t.id !== gone); st.blocks = st.blocks.filter((b) => b.taskId !== gone); });
+    await settle();
+    expect(server.requests.at(-1)!.completed).toEqual({ save: [], delete: [] });
+    expect(server.data.completed.map((c) => c.taskId)).toEqual([gone]);
+    same(server.data, s);
+  });
+
+  test('records on the server replace this browser\'s at start-up', async () => {
+    const onServer = sampleState();
+    onServer.completed.push(recordFor(onServer, 0), recordFor(onServer, 1));
+    const server = fakeServer({ tasks: onServer.tasks, blocks: onServer.blocks, completed: onServer.completed, prefs: onServer.prefs });
+    const local = emptyState();
+    const sync = createSync(server.api, fakeHost(local));
+    await sync.start();
+    await settle();
+    expect(local.completed).toEqual(onServer.completed);
+    expect(server.requests).toHaveLength(0);
+  });
+
+  test('a server holding only records is not treated as empty', async () => {
+    const other = sampleState();
+    const server = fakeServer({ completed: [recordFor(other, 0)] });
+    const local = sampleState();
+    local.completed.push(recordFor(local, 1));
+    await createSync(server.api, fakeHost(local)).start();
+    await settle();
+    expect(local.completed.map((c) => c.taskId)).toEqual([other.tasks[0].id]); // the server's copy won
+  });
+
+  test('a server that lost its data gets the records back too', async () => {
+    const { s, server, host } = await started();
+    host.change((st) => { st.completed.push(recordFor(st, 0)); });
+    await settle();
+    server.restart();
+    host.change((st) => { st.tasks[1].title = 'A small edit'; });
+    await settle();
+    expect(server.data.completed).toEqual(s.completed);
+    sameItems(server.data, s);
+  });
+
+  test('clearing the records (the reset button) clears them on the server', async () => {
+    const { s, server, host } = await started();
+    host.change((st) => { st.completed.push(recordFor(st, 0)); });
+    await settle();
+    host.change((st) => { st.completed = []; });
+    await settle();
+    expect(server.requests.at(-1)!.completed.delete).toEqual([s.tasks[0].id]);
+    expect(server.data.completed).toEqual([]);
   });
 });

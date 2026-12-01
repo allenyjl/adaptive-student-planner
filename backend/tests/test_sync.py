@@ -52,7 +52,8 @@ def test_the_whole_sample_saves_in_one_request() -> None:
     assert response.status_code == 200
     assert response.json() == {
         "tasksSaved": len(TASKS), "tasksDeleted": 0,
-        "blocksSaved": len(BLOCKS), "blocksDeleted": 0, "prefsSaved": True,
+        "blocksSaved": len(BLOCKS), "blocksDeleted": 0,
+        "completedSaved": 0, "completedDeleted": 0, "prefsSaved": True,
         "storeId": get_store_id(),
     }  # fmt: skip
     assert everything() == {"tasks": TASKS, "blocks": BLOCKS, "prefs": PREFS}
@@ -224,7 +225,9 @@ def test_bad_preferences_stop_every_change() -> None:
 def test_an_empty_server_reads_as_empty() -> None:
     response = client.get("/sync")
     assert response.status_code == 200
-    assert response.json() == {"storeId": get_store_id(), "tasks": [], "blocks": [], "prefs": None}
+    assert response.json() == {
+        "storeId": get_store_id(), "tasks": [], "blocks": [], "completed": [], "prefs": None,
+    }  # fmt: skip
 
 
 def test_everything_saved_is_read_back_in_one_answer() -> None:
@@ -232,7 +235,8 @@ def test_everything_saved_is_read_back_in_one_answer() -> None:
     response = client.get("/sync")
     assert response.status_code == 200
     assert response.json() == {
-        "storeId": get_store_id(), "tasks": TASKS, "blocks": BLOCKS, "prefs": PREFS,
+        "storeId": get_store_id(), "tasks": TASKS, "blocks": BLOCKS,
+        "completed": [], "prefs": PREFS,
     }  # fmt: skip
 
 
@@ -253,3 +257,72 @@ def test_a_restarted_server_has_a_new_store_id() -> None:
         assert client.get("/sync").json()["storeId"] != before
     finally:
         app.dependency_overrides.clear()
+
+
+# ---------- Finished-assignment records ----------
+
+
+def record_for(task: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    """A finished-assignment record for a sample task."""
+    return {
+        "taskId": task["id"], "title": task["title"], "course": task["course"],
+        "type": "assignment", "predictedMin": 120, "actualMin": 150,
+        "at": 1790000000000, "sample": True, **changes,
+    }  # fmt: skip
+
+
+def test_finishing_a_task_saves_the_task_and_its_record_together() -> None:
+    """What the web app sends when an assignment is finished."""
+    save_whole_sample()
+    done = {**TASKS[0], "status": "complete", "needMin": 0}
+    record = record_for(TASKS[0])
+    response = client.post(
+        "/sync", json={"tasks": {"save": [done]}, "completed": {"save": [record]}}
+    )
+    assert response.status_code == 200
+    assert response.json()["completedSaved"] == 1
+    assert client.get("/completed").json() == [record]
+    assert client.get("/sync").json()["completed"] == [record]
+
+
+def test_a_record_survives_its_task_being_deleted() -> None:
+    """Deleting a task from the to-do list keeps what was learned from it."""
+    save_whole_sample()
+    record = record_for(TASKS[0])
+    client.post("/sync", json={"completed": {"save": [record]}})
+    response = client.post("/sync", json={"tasks": {"delete": [TASKS[0]["id"]]}})
+    assert response.status_code == 200
+    assert response.json()["completedDeleted"] == 0
+    assert client.get("/completed").json() == [record]
+
+
+def test_saving_a_record_twice_keeps_one() -> None:
+    record = record_for(TASKS[0])
+    for _ in range(2):
+        assert client.post("/sync", json={"completed": {"save": [record]}}).status_code == 200
+    assert client.get("/completed").json() == [record]
+
+
+def test_records_can_be_deleted_by_task_id() -> None:
+    first, second = record_for(TASKS[0]), record_for(TASKS[1])
+    client.post("/sync", json={"completed": {"save": [first, second]}})
+    response = client.post("/sync", json={"completed": {"delete": [TASKS[0]["id"]]}})
+    assert response.json()["completedDeleted"] == 1
+    assert client.get("/completed").json() == [second]
+
+
+def test_a_bad_record_stops_every_change() -> None:
+    assert_refused_and_nothing_changed(
+        {
+            "tasks": {"delete": [TASKS[0]["id"]]},
+            "completed": {"save": [record_for(TASKS[0], actualMin=-1)]},
+        },
+        ["body", "completed", "save", 0, "actualMin"],
+    )
+
+
+def test_saving_and_deleting_the_same_record_stops_every_change() -> None:
+    assert_refused_and_nothing_changed(
+        {"completed": {"save": [record_for(TASKS[0])], "delete": [TASKS[0]["id"]]}},
+        ["body", "completed", "save", 0, "id"],
+    )

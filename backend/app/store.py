@@ -1,4 +1,4 @@
-"""Where tasks, calendar blocks, and preferences are kept.
+"""Where tasks, calendar blocks, finished-assignment records, and preferences are kept.
 
 TEMPORARY: everything lives in the server's memory, so it is lost when the server restarts
 and is shared by everyone who calls the API. This stands in for a database until the team
@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import Protocol
 from uuid import uuid4
 
-from app.models import Block, Prefs, Task
+from app.models import Block, CompletedRecord, Prefs, Task
 
 
 class HasId(Protocol):
@@ -116,6 +116,7 @@ class PrefsStore:
 # The stores the running server uses.
 _task_store: Store[Task] = Store()
 _block_store: Store[Block] = Store()
+_completed_store: Store[CompletedRecord] = Store()  # keyed by the task's id
 _prefs_store = PrefsStore()
 
 
@@ -127,6 +128,11 @@ def get_task_store() -> Store[Task]:
 def get_block_store() -> Store[Block]:
     """Gives an endpoint the block store. FastAPI calls this for each request."""
     return _block_store
+
+
+def get_completed_store() -> Store[CompletedRecord]:
+    """Gives an endpoint the finished-assignment records. FastAPI calls this for each request."""
+    return _completed_store
 
 
 def get_prefs_store() -> PrefsStore:

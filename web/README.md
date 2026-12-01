@@ -39,17 +39,17 @@ cd web && cp .env.example .env.local     # once; then set VITE_SYNC=on in .env.l
 npm run dev
 ```
 
-With `VITE_SYNC=on`, tasks, the calendar, and preferences are loaded from the server when
-the app starts and saved to it after every change. A line in the sidebar shows "Saving…",
+With `VITE_SYNC=on`, tasks, the calendar, finished-assignment records, and preferences are
+loaded from the server when the app starts and saved to it after every change. A line in the sidebar shows "Saving…",
 "All changes saved", or "Not saved" with a **Try again** button. If the server cannot be
 reached, changes stay in the browser and are sent when it is back.
 
 What to know:
 
 - The scheduling engine still runs in the browser. The server stores what it decided.
-- Only tasks, calendar blocks, and preferences go to the server. Feedback still waiting,
-  finished-assignment records, temporary relaxations, notification settings, and the demo
-  clock stay in the browser.
+- Tasks, calendar blocks, finished-assignment records, and preferences go to the server.
+  Feedback still waiting, temporary relaxations, notification settings, and the demo clock
+  stay in the browser.
 - The backend keeps data in memory, so it forgets everything when it restarts (which
   `fastapi dev` does on every code change). The app notices and sends everything again.
 - There are no accounts: everyone using the same backend shares one plan.

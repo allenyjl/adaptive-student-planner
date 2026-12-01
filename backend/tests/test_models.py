@@ -102,3 +102,15 @@ def test_a_time_of_day_may_run_to_the_end_of_the_day() -> None:
 def test_only_the_end_of_a_time_of_day_may_be_24_00(window: dict[str, str]) -> None:
     with pytest.raises(ValidationError):
         Task.model_validate(a_task(dayWindow=window))
+
+
+def test_a_task_may_carry_the_students_own_first_guess() -> None:
+    """Added by the duration-estimation work (branch feat/duration-estimation)."""
+    task = a_task(originalEstimateMin=180)
+    assert roundtrip(Task, task) == task
+    assert Task.model_validate(task).original_estimate_min == 180
+
+
+def test_a_task_without_a_first_guess_does_not_gain_one() -> None:
+    task = a_task()
+    assert "originalEstimateMin" not in roundtrip(Task, task)

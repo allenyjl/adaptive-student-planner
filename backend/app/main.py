@@ -6,7 +6,9 @@ Contents, in order:
   3. Tasks            the to-do list: POST, GET, PATCH, DELETE /tasks
   4. Blocks           the calendar:   POST, GET, PATCH, DELETE /blocks
   5. Preferences      how the student likes to work: GET, PUT /prefs
-  6. Sync             everything at once: GET /sync reads it all, POST /sync saves
+  6. Completed        finished assignments, the data the planner learns from:
+                      GET /completed, PUT and DELETE /completed/{task_id}
+  7. Sync             everything at once: GET /sync reads it all, POST /sync saves
                       many changes, all or nothing
 
 For tasks and blocks alike, fields the web app left out are left out of the answer too
@@ -21,13 +23,23 @@ from typing import Annotated, Any
 from fastapi import Body, Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, ValidationError
 
-from app.models import ApiModel, Block, ChangeSet, Prefs, Snapshot, SyncResult, Task
+from app.models import (
+    ApiModel,
+    Block,
+    ChangeSet,
+    CompletedRecord,
+    Prefs,
+    Snapshot,
+    SyncResult,
+    Task,
+)
 from app.store import (
     DuplicateIdError,
     NotFoundError,
     PrefsStore,
     Store,
     get_block_store,
+    get_completed_store,
     get_prefs_store,
     get_store_id,
     get_task_store,
@@ -42,6 +54,7 @@ app = FastAPI(title="Adaptive Student Planner API")
 # Shorthand for "this endpoint needs the task store" and "... the block store".
 Tasks = Annotated[Store[Task], Depends(get_task_store)]
 Blocks = Annotated[Store[Block], Depends(get_block_store)]
+Completed = Annotated[Store[CompletedRecord], Depends(get_completed_store)]
 SavedPrefs = Annotated[PrefsStore, Depends(get_prefs_store)]
 StoreId = Annotated[str, Depends(get_store_id)]
 
@@ -302,7 +315,63 @@ def save_prefs(prefs: Prefs, saved: SavedPrefs) -> Prefs:
 
 
 # =============================================================================
-# 6. Sync: many changes at once, all or nothing
+# 6. Completed: finished assignments
+#    One record per finished assignment: what was predicted and what it really
+#    took. This is what the planner learns from, so:
+#    - A record is identified by its task's id. A task is finished once.
+#    - Deleting a task does NOT delete its record. What was learned is kept.
+#    - Demo records are marked sample=true and must be left out of any accuracy
+#      number (AGENTS.md: "Synthetic data stays labeled").
+#    - The web app decides when a task counts as finished. Time logged on an
+#      unfinished task is a lower bound and never belongs here.
+# =============================================================================
+
+
+@app.get("/completed", response_model_exclude_unset=True)
+def list_completed(completed: Completed) -> list[CompletedRecord]:
+    """Every finished-assignment record, oldest first."""
+    return completed.list()
+
+
+@app.put(
+    "/completed/{task_id}",
+    response_model_exclude_unset=True,
+    responses={422: {"description": "The record is invalid, or is for a different task"}},
+)
+def save_completed(task_id: str, record: CompletedRecord, completed: Completed) -> CompletedRecord:
+    """Save the record for a finished assignment and return it.
+
+    Saving again replaces the earlier record for that task, so a retry cannot create a
+    second training example for the same assignment.
+    """
+    if record.task_id != task_id:
+        raise invalid(
+            [
+                {
+                    "type": "id_mismatch",
+                    "loc": ["body", "taskId"],
+                    "msg": f"The record is for task '{record.task_id}', not '{task_id}'.",
+                }
+            ]
+        )
+    return completed.save(record)
+
+
+@app.delete(
+    "/completed/{task_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"description": "No record for this task"}},
+)
+def delete_completed(task_id: str, completed: Completed) -> None:
+    """Delete the record for one finished assignment. The task itself is not touched."""
+    try:
+        completed.remove(task_id)
+    except NotFoundError:
+        raise not_found("completed record", task_id) from None
+
+
+# =============================================================================
+# 7. Sync: many changes at once, all or nothing
 #    The endpoints above change one thing each. One action in the web app often
 #    changes several, and sending them one by one could leave half of a change
 #    saved if a request failed partway. This endpoint takes them together.
@@ -320,6 +389,11 @@ def check_change_set(changes: ChangeSet, tasks: Store[Task]) -> None:
     saves_and_deletes: list[tuple[str, list[str], set[str]]] = [
         ("tasks", [task.id for task in changes.tasks.save], set(changes.tasks.delete)),
         ("blocks", [block.id for block in changes.blocks.save], set(changes.blocks.delete)),
+        (
+            "completed",
+            [record.task_id for record in changes.completed.save],
+            set(changes.completed.delete),
+        ),
     ]
     for kind, saved_ids, deleted_ids in saves_and_deletes:
         for index, item_id in enumerate(saved_ids):
@@ -354,13 +428,21 @@ def check_change_set(changes: ChangeSet, tasks: Store[Task]) -> None:
 
 
 @app.get("/sync", response_model_exclude_unset=True)
-def read_everything(tasks: Tasks, blocks: Blocks, saved: SavedPrefs, store_id: StoreId) -> Snapshot:
-    """Everything the server holds, in one answer: tasks, blocks, and preferences.
+def read_everything(
+    tasks: Tasks, blocks: Blocks, completed: Completed, saved: SavedPrefs, store_id: StoreId
+) -> Snapshot:
+    """Everything the server holds, in one answer.
 
     The web app calls this when it starts. One request gives one consistent picture,
     which three separate requests could not if something changed in between.
     """
-    return Snapshot(store_id=store_id, tasks=tasks.list(), blocks=blocks.list(), prefs=saved.get())
+    return Snapshot(
+        store_id=store_id,
+        tasks=tasks.list(),
+        blocks=blocks.list(),
+        completed=completed.list(),
+        prefs=saved.get(),
+    )
 
 
 @app.post(
@@ -368,7 +450,12 @@ def read_everything(tasks: Tasks, blocks: Blocks, saved: SavedPrefs, store_id: S
     responses={422: {"description": "Something is invalid; nothing was saved"}},
 )
 def sync(
-    changes: ChangeSet, tasks: Tasks, blocks: Blocks, saved: SavedPrefs, store_id: StoreId
+    changes: ChangeSet,
+    tasks: Tasks,
+    blocks: Blocks,
+    completed: Completed,
+    saved: SavedPrefs,
+    store_id: StoreId,
 ) -> SyncResult:
     """Apply many changes together: all of them, or none.
 
@@ -380,7 +467,8 @@ def sync(
     once. Saving replaces an item with the same id, and deleting an id that is already
     gone is not an error.
 
-    Deleting a task also deletes its blocks, as DELETE /tasks/{id} does.
+    Deleting a task also deletes its blocks, as DELETE /tasks/{id} does. It does not delete
+    the task's finished-assignment record; that is deleted only when asked for by name.
     """
     # 1. Check everything. Nothing has been saved yet, so failing here changes nothing.
     check_change_set(changes, tasks)
@@ -394,6 +482,9 @@ def sync(
         tasks.save(task)
     for block in changes.blocks.save:
         blocks.save(block)
+    completed_deleted = sum(completed.discard(task_id) for task_id in changes.completed.delete)
+    for record in changes.completed.save:
+        completed.save(record)
     if changes.prefs is not None:
         saved.set(changes.prefs)
 
@@ -402,6 +493,8 @@ def sync(
         tasks_deleted=tasks_deleted,
         blocks_saved=len(changes.blocks.save),
         blocks_deleted=blocks_deleted,
+        completed_saved=len(changes.completed.save),
+        completed_deleted=completed_deleted,
         prefs_saved=changes.prefs is not None,
         store_id=store_id,
     )
